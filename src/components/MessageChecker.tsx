@@ -4,6 +4,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { analyzeMessage, messageRanges, type Finding } from "@/lib/analyzer";
 import type { Severity } from "@/lib/rules";
 import { grammarIssues, useSpelling, type WritingIssue } from "@/lib/writing";
+import TemplateBrowser from "@/components/TemplateBrowser";
+
+/** Key used by the /templates page to hand a message over to the checker. */
+export const HANDOFF_KEY = "fmg-handoff";
 
 /* ------------------------------------------------------------------ */
 /* Styling tokens                                                      */
@@ -85,6 +89,7 @@ export default function MessageChecker() {
   const [cursor, setCursor] = useState<number | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
+  const [showTemplates, setShowTemplates] = useState(false);
 
   const taRef = useRef<HTMLTextAreaElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
@@ -92,6 +97,13 @@ export default function MessageChecker() {
 
   /* ---------- persisted settings ---------- */
   useEffect(() => {
+    try {
+      const handoff = sessionStorage.getItem(HANDOFF_KEY);
+      if (handoff) {
+        sessionStorage.removeItem(HANDOFF_KEY);
+        setText(handoff);
+      }
+    } catch {}
     try {
       setCustomInput(localStorage.getItem(WORDS_KEY) ?? "");
       setDictionary(JSON.parse(localStorage.getItem(DICT_KEY) ?? "[]"));
@@ -229,6 +241,25 @@ export default function MessageChecker() {
     setText(next);
   }
 
+  function applyTemplate(value: string) {
+    if (text.trim() && text !== value && !window.confirm("Replace your current message with this template?")) return;
+    pendingSelection.current = [0, 0];
+    setSelected(null);
+    setText(value);
+    setShowTemplates(false);
+  }
+
+  useEffect(() => {
+    if (!showTemplates) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setShowTemplates(false);
+    window.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = "";
+    };
+  }, [showTemplates]);
+
   function addToDictionary(word: string) {
     setDictionary((d) => (d.includes(word.toLowerCase()) ? d : [...d, word.toLowerCase()]));
   }
@@ -277,6 +308,13 @@ export default function MessageChecker() {
               ))}
             </div>
             <div className="flex items-center gap-1">
+              <button
+                onClick={() => setShowTemplates(true)}
+                className="mr-1 flex items-center gap-1.5 rounded-md bg-emerald-50 px-2.5 py-1.5 text-[13px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/30 dark:hover:bg-emerald-500/20"
+              >
+                <TemplateIcon />
+                Templates
+              </button>
               <ToolbarButton
                 aria-label="Copy message"
                 disabled={!text}
@@ -475,7 +513,7 @@ export default function MessageChecker() {
             {filterTones.map((s) => (
               <FilterChip key={s} on={effectiveFilter === s} onClick={() => setFilter(filter === s ? "all" : s)}>
                 <span className={`h-2 w-2 rounded-full ${TONE[s].dot}`} />
-                {s === "writing" ? "Spelling" : TONE[s].label} <span className="tabular-nums opacity-60">{counts[s]}</span>
+                {s === "writing" ? "Writing" : TONE[s].label} <span className="tabular-nums opacity-60">{counts[s]}</span>
               </FilterChip>
             ))}
           </div>
@@ -483,9 +521,20 @@ export default function MessageChecker() {
 
         <div className="min-h-0 flex-1 overflow-y-auto">
           {verdict === "empty" && (
-            <EmptyState icon={<ShieldIcon />} title="Nothing to check yet">
-              Policy problems, spelling and grammar mistakes will be highlighted right inside your message.
-            </EmptyState>
+            <>
+              <EmptyState icon={<ShieldIcon />} title="Nothing to check yet">
+                Policy problems, spelling and grammar mistakes will be highlighted right inside your message.
+              </EmptyState>
+              <div className="-mt-6 flex justify-center pb-10">
+                <button
+                  onClick={() => setShowTemplates(true)}
+                  className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-50 dark:text-emerald-300 dark:ring-emerald-500/30 dark:hover:bg-emerald-500/10"
+                >
+                  <TemplateIcon />
+                  Start from a template
+                </button>
+              </div>
+            </>
           )}
           {text.trim() && items.length === 0 && (
             <EmptyState icon={<CheckCircleIcon />} title="No issues found" tone="good">
@@ -509,6 +558,38 @@ export default function MessageChecker() {
           )}
         </div>
       </aside>
+
+      {showTemplates && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-neutral-950/50 backdrop-blur-sm sm:items-center sm:p-6"
+          onClick={() => setShowTemplates(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Message templates"
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl dark:bg-neutral-900"
+          >
+            <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-3.5 dark:border-neutral-800">
+              <div>
+                <p className="font-semibold">Message templates</p>
+                <p className="text-xs text-neutral-500">Professional messages that follow Fiverr&apos;s rules.</p>
+              </div>
+              <button
+                onClick={() => setShowTemplates(false)}
+                aria-label="Close"
+                className="grid h-8 w-8 place-items-center rounded-md text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              >
+                <CloseIcon />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto md:overflow-hidden">
+              <TemplateBrowser onUse={applyTemplate} currentText={text} useLabel="Use in checker" />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -748,4 +829,6 @@ const SettingsIcon = () => I(<><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5
 const BulbIcon = () => I(<><path d="M9 18h6M10 22h4" /><path d="M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z" /></>, 14);
 const ShieldIcon = () => I(<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />, 20);
 const WandIcon = () => I(<><path d="m15 4 5 5L9 20l-5-5z" /><path d="M14 6l4 4" /></>, 12);
+const TemplateIcon = () => I(<><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M7 8h10M7 12h10M7 16h6" /></>, 14);
+const CloseIcon = () => I(<path d="M18 6 6 18M6 6l12 12" />);
 const CheckCircleIcon = () => I(<><circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" /></>, 20);

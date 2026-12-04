@@ -17,6 +17,10 @@ A Next.js app that checks Fiverr inbox messages and deliveries for words and phr
 
 Brand names are also matched when obfuscated (`p a y p a l`, `p@ypal`, `what's app`).
 
+## Message templates
+
+17 ready-made, policy-safe messages for every stage of an order (first contact, in progress, delivery, revisions, feedback, difficult situations). Open them from the **Templates** button in the checker or the `/templates` page. Fill in the blanks (your name is remembered), then use or copy the message. You can also save your own messages under **My templates**. Edit or add templates in `src/lib/templates.ts`.
+
 ## Run it
 
 ```bash

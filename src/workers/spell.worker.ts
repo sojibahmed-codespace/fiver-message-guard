@@ -53,13 +53,19 @@ function matchCase(original: string, suggestion: string) {
   return suggestion;
 }
 
+/** "Fiverr's", "client's" → check the word without the 's. */
+function isPossessiveOfKnown(s: Speller, word: string) {
+  const m = word.match(/^(.+)'s$/i);
+  return !!m && (s.correct(m[1]) || s.correct(m[1].toLowerCase()));
+}
+
 function check(s: Speller, word: string): string[] | null {
   if (cache.has(word)) return cache.get(word)!;
   const lower = word.toLowerCase();
   let result: string[] | null = null;
   if (TYPOS[lower]) {
     result = [matchCase(word, TYPOS[lower])];
-  } else if (!s.correct(word) && !s.correct(lower)) {
+  } else if (!s.correct(word) && !s.correct(lower) && !isPossessiveOfKnown(s, word)) {
     result = [...new Set(s.suggest(word).map((w) => matchCase(word, w)))].slice(0, 3);
   }
   cache.set(word, result);

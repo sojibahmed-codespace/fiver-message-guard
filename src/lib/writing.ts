@@ -18,9 +18,23 @@ export interface WritingIssue {
 /** Ranges that should never be spell-checked (links, emails, @handles, code). */
 function excludedRanges(text: string) {
   const out: [number, number][] = [];
-  const re = /\b(?:https?:\/\/|www\.)\S+|[\w.+-]+@[\w-]+\.[\w.]+|@[\w.]+|`[^`]*`|\b[\w-]+\.(?:com|net|org|io|co|dev|app)\b/gi;
+  const re = /\{\{\s*\w+\s*\}\}|\b(?:https?:\/\/|www\.)\S+|[\w.+-]+@[\w-]+\.[\w.]+|@[\w.]+|`[^`]*`|\b[\w-]+\.(?:com|net|org|io|co|dev|app)\b/gi;
   for (const m of text.matchAll(re)) out.push([m.index!, m.index! + m[0].length]);
   return out;
+}
+
+/**
+ * Capitalized words in the middle of a sentence ("Hi Sarah,") or alone on a
+ * line (a signature) are almost always names, so they're not spell-checked.
+ */
+function looksLikeName(text: string, start: number, end: number) {
+  const before = text.slice(0, start).replace(/[ \t]+$/, "");
+  const midSentence = before.length > 0 && !/[.!?\n]$/.test(before) && !/^\s*$/.test(before.slice(before.lastIndexOf("\n") + 1));
+  const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+  let lineEnd = text.indexOf("\n", end);
+  if (lineEnd === -1) lineEnd = text.length;
+  const aloneOnLine = /^[A-Za-z'’ -]+$/.test(text.slice(lineStart, lineEnd).trim()) && text.slice(lineStart, lineEnd).trim().split(/\s+/).length <= 3 && lineStart > 0;
+  return midSentence || aloneOnLine;
 }
 
 export interface Token {
@@ -41,6 +55,7 @@ export function spellTokens(text: string): Token[] {
     if (/[A-Z]/.test(word.slice(1)) && word !== word.toUpperCase()) continue; // camelCase brands
     if (word.length <= 5 && word === word.toUpperCase()) continue; // acronyms: SEO, USA
     if (skip.some(([s, e]) => start < e && s < end)) continue;
+    if (/^[A-Z][a-z]/.test(word) && looksLikeName(text, start, end)) continue;
     tokens.push({ word, start, end });
   }
   return tokens;
@@ -53,6 +68,19 @@ export function grammarIssues(text: string): WritingIssue[] {
   const out: WritingIssue[] = [];
   const add = (start: number, match: string, label: string, message: string, replacements: string[]) =>
     out.push({ kind: "grammar", start, end: start + match.length, match, label, message, replacements });
+
+  // Template placeholders that were never filled in: {{buyer_name}}
+  for (const m of text.matchAll(/\{\{\s*(\w+)\s*\}\}/g)) {
+    out.push({
+      kind: "grammar",
+      start: m.index!,
+      end: m.index! + m[0].length,
+      match: m[0],
+      label: "Unfilled placeholder",
+      message: `Replace ${m[0]} with the real ${m[1].replace(/_/g, " ")} before sending.`,
+      replacements: [],
+    });
+  }
 
   // Repeated words: "the the"
   for (const m of text.matchAll(/\b([A-Za-z]+)(\s+)\1\b/gi)) {
