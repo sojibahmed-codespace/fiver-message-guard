@@ -14,7 +14,7 @@ export default function PolicyPage() {
   return (
     <>
       <SiteHeader />
-      <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
         <h1 className="text-3xl font-bold tracking-tight">Fiverr policy rules</h1>
         <p className="mt-3 text-neutral-600 dark:text-neutral-400">
           What the checker looks for, based on Fiverr&apos;s Terms of Service and Community Standards. Brand names (PayPal,

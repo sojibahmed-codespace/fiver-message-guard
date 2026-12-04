@@ -126,3 +126,22 @@ export function splitMessages(text: string): string[] {
     .map((m) => m.trim())
     .filter(Boolean);
 }
+
+/** Character ranges of each message in a pasted conversation (blank line or "---" separated). */
+export function messageRanges(text: string): { start: number; end: number }[] {
+  const ranges: { start: number; end: number }[] = [];
+  const sep = /\n\s*(?:-{3,}\s*)?\n/g;
+  let last = 0;
+  const push = (s: number, e: number) => {
+    const chunk = text.slice(s, e);
+    const lead = chunk.length - chunk.trimStart().length;
+    const trimmed = chunk.trim();
+    if (trimmed) ranges.push({ start: s + lead, end: s + lead + trimmed.length });
+  };
+  for (const m of text.matchAll(sep)) {
+    push(last, m.index ?? 0);
+    last = (m.index ?? 0) + m[0].length;
+  }
+  push(last, text.length);
+  return ranges;
+}

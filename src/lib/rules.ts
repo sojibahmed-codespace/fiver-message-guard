@@ -271,7 +271,7 @@ export const RULES: Rule[] = [
     severity: "high",
     label: "Requesting a specific rating",
     patterns: [
-      /\b(?:5|five)[\s\-]*(?:star|⭐|\*)s?\b/gi,
+      /\b(?:5|five)[\s\-]*(?:star|⭐|\*)s?(?:\s+(?:review|rating|feedback)s?)?\b/gi,
       /\b(?:positive|good|great|best|excellent|nice|high|perfect)\s+(?:review|feedback|rating)s?\b/gi,
       /\b(?:leave|give|drop|write)\s+(?:me\s+)?(?:a\s+)?(?:positive|good|great|5|five)\b/gi,
       words("rate me", "rate us", "rate my work", "full rating", "full stars", "review for review", "review exchange", "fake review"),
@@ -285,8 +285,9 @@ export const RULES: Rule[] = [
     severity: "high",
     label: "Incentive or pressure for a review",
     patterns: [
-      /\b(?:discount|refund|bonus|free|extra|gift|money|tip|cashback)\b[^.!?\n]{0,40}\b(?:review|feedback|rating|stars?)\b/gi,
-      /\b(?:review|feedback|rating|stars?)\b[^.!?\n]{0,40}\b(?:discount|refund|bonus|free|extra|gift|cashback)\b/gi,
+      // Highlight only the incentive word, when a review is mentioned in the same sentence.
+      /\b(?:discount|refund|bonus|free|extra|gift|money|tip|cashback)\b(?=[^.!?\n]{0,40}\b(?:review|feedback|rating|stars?)\b)/gi,
+      /(?<=\b(?:review|feedback|rating|stars?)\b[^.!?\n]{0,40})\b(?:discount|refund|bonus|free|extra|gift|cashback)\b/gi,
       /\b(?:change|update|edit|remove|delete|withdraw|modify|improve)\s+(?:your|the|this|that)\s+(?:review|feedback|rating)\b/gi,
       words("cancel and reorder", "cancel and re-order"),
     ],

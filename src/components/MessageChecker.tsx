@@ -1,263 +1,751 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { analyzeMessage, splitMessages, type AnalysisResult, type Finding } from "@/lib/analyzer";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { analyzeMessage, messageRanges, type Finding } from "@/lib/analyzer";
 import type { Severity } from "@/lib/rules";
+import { grammarIssues, useSpelling, type WritingIssue } from "@/lib/writing";
 
-const SAMPLES: { label: string; text: string }[] = [
-  { label: "Clean message", text: "Hi! Thanks for your order. I'll deliver the first logo draft by Friday. Let me know if you'd like any changes here on Fiverr." },
-  { label: "Off-platform payment", text: "Can you pay me via p a y p a l instead? That way we avoid the Fiverr fees. My email is john.doe@gmail.com" },
-  { label: "Contact sharing", text: "Add me on WhatsApp +1 (555) 123-4567 so we can talk faster, or find me on telegram @johnny_dev" },
-  { label: "Review manipulation", text: "Please leave a 5 star review and I'll give you a discount on the next order 🙏" },
-  {
-    label: "Conversation (multi)",
-    text:
-      "Hello, I need a website for my bakery.\n\nSure! I can help. What's your budget?\n\nAround $500. Can we talk on Skype?\n\nLet's keep the discussion here on Fiverr please. I'll send you a Custom Offer.",
-  },
-];
+/* ------------------------------------------------------------------ */
+/* Styling tokens                                                      */
+/* ------------------------------------------------------------------ */
 
-const SEV_STYLE: Record<Severity, { mark: string; badge: string; dot: string }> = {
+type Tone = Severity | "writing";
+
+const TONE: Record<Tone, { label: string; mark: string; markActive: string; pill: string; num: string; dot: string }> = {
   high: {
-    mark: "bg-red-200/80 text-red-950 decoration-red-600 dark:bg-red-500/30 dark:text-red-100",
-    badge: "bg-red-100 text-red-800 ring-red-600/20 dark:bg-red-500/15 dark:text-red-300",
+    label: "High",
+    mark: "bg-red-500/15 shadow-[inset_0_-2px_0_0_rgb(239_68_68)]",
+    markActive: "bg-red-500/30 shadow-[inset_0_-2px_0_0_rgb(239_68_68),0_0_0_2px_rgb(239_68_68/0.5)]",
+    pill: "bg-red-50 text-red-700 ring-red-200 dark:bg-red-500/10 dark:text-red-300 dark:ring-red-500/30",
+    num: "bg-red-500 text-white",
     dot: "bg-red-500",
   },
   medium: {
-    mark: "bg-amber-200/80 text-amber-950 dark:bg-amber-500/30 dark:text-amber-100",
-    badge: "bg-amber-100 text-amber-800 ring-amber-600/20 dark:bg-amber-500/15 dark:text-amber-300",
+    label: "Medium",
+    mark: "bg-amber-400/20 shadow-[inset_0_-2px_0_0_rgb(245_158_11)]",
+    markActive: "bg-amber-400/40 shadow-[inset_0_-2px_0_0_rgb(245_158_11),0_0_0_2px_rgb(245_158_11/0.5)]",
+    pill: "bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-500/30",
+    num: "bg-amber-500 text-white",
     dot: "bg-amber-500",
   },
   low: {
-    mark: "bg-sky-200/70 text-sky-950 dark:bg-sky-500/25 dark:text-sky-100",
-    badge: "bg-sky-100 text-sky-800 ring-sky-600/20 dark:bg-sky-500/15 dark:text-sky-300",
+    label: "Low",
+    mark: "bg-sky-400/15 shadow-[inset_0_-2px_0_0_rgb(56_189_248)]",
+    markActive: "bg-sky-400/35 shadow-[inset_0_-2px_0_0_rgb(56_189_248),0_0_0_2px_rgb(56_189_248/0.5)]",
+    pill: "bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-500/10 dark:text-sky-300 dark:ring-sky-500/30",
+    num: "bg-sky-500 text-white",
     dot: "bg-sky-500",
+  },
+  writing: {
+    label: "Writing",
+    mark: "shadow-[inset_0_-2px_0_0_rgb(139_92_246)]",
+    markActive: "bg-violet-500/20 shadow-[inset_0_-2px_0_0_rgb(139_92_246),0_0_0_2px_rgb(139_92_246/0.45)]",
+    pill: "bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-500/10 dark:text-violet-300 dark:ring-violet-500/30",
+    num: "bg-violet-500 text-white",
+    dot: "bg-violet-500",
   },
 };
 
 const VERDICT = {
-  safe: { title: "Looks safe", text: "No policy issues detected.", cls: "border-emerald-500/40 bg-emerald-50 text-emerald-900 dark:bg-emerald-500/10 dark:text-emerald-200" },
-  caution: { title: "Use caution", text: "Contains words Fiverr may flag. Review before sending.", cls: "border-amber-500/40 bg-amber-50 text-amber-900 dark:bg-amber-500/10 dark:text-amber-200" },
-  risky: { title: "Likely policy violation", text: "This message may break Fiverr's Terms of Service.", cls: "border-red-500/40 bg-red-50 text-red-900 dark:bg-red-500/10 dark:text-red-200" },
+  empty: { title: "Waiting for a message", sub: "Type or paste a message to check it.", color: "#a3a3a3" },
+  safe: { title: "Looks clean", sub: "No policy issues found. Safe to send.", color: "#10b981" },
+  caution: { title: "Review before sending", sub: "Some words may trigger Fiverr's filter.", color: "#f59e0b" },
+  risky: { title: "Likely policy violation", sub: "Fix the highlighted words before sending.", color: "#ef4444" },
 } as const;
 
-const STORAGE_KEY = "fmg-custom-words";
+const WEIGHT: Record<Severity, number> = { high: 40, medium: 15, low: 3 };
+const WORDS_KEY = "fmg-custom-words";
+const DICT_KEY = "fmg-dictionary";
+
+/* Both editor layers must share exactly these text metrics. */
+const EDITOR_TEXT = "px-4 py-4 text-[15px] leading-7 font-sans whitespace-pre-wrap break-words";
+
+/** One row in the issue list: either a policy finding or a writing (spelling/grammar) issue. */
+type Item = {
+  key: string;
+  start: number;
+  end: number;
+  match: string;
+  tone: Tone;
+  finding?: Finding;
+  writing?: WritingIssue;
+};
+
+type Filter = Tone | "all";
+
+/* ------------------------------------------------------------------ */
 
 export default function MessageChecker() {
-  const [text, setText] = useState(SAMPLES[1].text);
-  const [multi, setMulti] = useState(false);
-  const [showLow, setShowLow] = useState(true);
+  const [text, setText] = useState("");
+  const [conversation, setConversation] = useState(false);
   const [customInput, setCustomInput] = useState("");
+  const [dictionary, setDictionary] = useState<string[]>([]);
+  const [checkWriting, setCheckWriting] = useState(true);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [cursor, setCursor] = useState<number | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [copied, setCopied] = useState(false);
 
+  const taRef = useRef<HTMLTextAreaElement>(null);
+  const listRef = useRef<HTMLOListElement>(null);
+  const pendingSelection = useRef<[number, number] | null>(null);
+
+  /* ---------- persisted settings ---------- */
   useEffect(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) setCustomInput(saved);
+      setCustomInput(localStorage.getItem(WORDS_KEY) ?? "");
+      setDictionary(JSON.parse(localStorage.getItem(DICT_KEY) ?? "[]"));
     } catch {}
   }, []);
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, customInput);
+      localStorage.setItem(WORDS_KEY, customInput);
+      localStorage.setItem(DICT_KEY, JSON.stringify(dictionary));
     } catch {}
-  }, [customInput]);
+  }, [customInput, dictionary]);
 
-  const customWords = useMemo(() => customInput.split(/[,\n]/).map((w) => w.trim()).filter(Boolean), [customInput]);
+  /* ---------- editor sizing & programmatic selection ---------- */
+  useLayoutEffect(() => {
+    const ta = taRef.current;
+    if (!ta) return;
+    ta.style.height = "auto";
+    ta.style.height = `${Math.max(ta.scrollHeight, 280)}px`;
+    if (pendingSelection.current) {
+      const [s, e] = pendingSelection.current;
+      pendingSelection.current = null;
+      ta.focus({ preventScroll: true });
+      ta.setSelectionRange(s, e);
+      setCursor(s);
+    }
+  }, [text]);
 
-  const results = useMemo(() => {
-    const list = multi ? splitMessages(text) : text.trim() ? [text] : [];
-    return list.map((m) => {
-      const r = analyzeMessage(m, customWords);
-      if (!showLow) {
-        const findings = r.findings.filter((f) => f.severity !== "low");
-        return { message: m, result: { ...r, findings, segments: r.segments.map((s) => (s.finding?.severity === "low" ? { text: s.text } : s)) } };
-      }
-      return { message: m, result: r };
+  /* ---------- analysis ---------- */
+  const customWords = useMemo(
+    () => customInput.split(/[,\n]/).map((w) => w.trim()).filter(Boolean),
+    [customInput],
+  );
+  const ignored = useMemo(() => new Set(dictionary.map((w) => w.toLowerCase())), [dictionary]);
+
+  const policy = useMemo(() => analyzeMessage(text, customWords), [text, customWords]);
+  const { issues: spelling } = useSpelling(text, ignored, checkWriting);
+  const grammar = useMemo(() => (checkWriting ? grammarIssues(text) : []), [text, checkWriting]);
+
+  const items: Item[] = useMemo(() => {
+    const list: Item[] = policy.findings.map((f) => ({
+      key: `p-${f.start}-${f.ruleId}`,
+      start: f.start,
+      end: f.end,
+      match: f.match,
+      tone: f.severity,
+      finding: f,
+    }));
+    const overlaps = (w: WritingIssue) => list.some((p) => w.start < p.end && p.start < w.end);
+    const writing = [...spelling, ...grammar]
+      .sort((a, b) => a.start - b.start)
+      .filter((w, i, arr) => !overlaps(w) && !arr.slice(0, i).some((p) => w.start < p.end && p.start < w.end));
+    for (const w of writing) {
+      list.push({ key: `w-${w.start}-${w.kind}-${w.match}`, start: w.start, end: w.end, match: w.match, tone: "writing", writing: w });
+    }
+    return list.sort((a, b) => a.start - b.start);
+  }, [policy.findings, spelling, grammar]);
+
+  const counts = useMemo(() => {
+    const c: Record<Tone, number> = { high: 0, medium: 0, low: 0, writing: 0 };
+    items.forEach((i) => c[i.tone]++);
+    return c;
+  }, [items]);
+
+  const policyCount = counts.high + counts.medium + counts.low;
+  const score = Math.min(100, counts.high * WEIGHT.high + counts.medium * WEIGHT.medium + counts.low * WEIGHT.low);
+  const verdict: keyof typeof VERDICT = !text.trim()
+    ? "empty"
+    : counts.high > 0 || score >= 40
+      ? "risky"
+      : policyCount
+        ? "caution"
+        : "safe";
+
+  /* ---------- active item: under cursor, else last clicked ---------- */
+  const active = useMemo(() => {
+    if (cursor !== null) {
+      const i = items.findIndex((f) => cursor >= f.start && cursor <= f.end);
+      if (i !== -1) return i;
+    }
+    return selected !== null && selected < items.length ? selected : null;
+  }, [cursor, selected, items]);
+
+  useEffect(() => {
+    if (active === null) return;
+    listRef.current?.querySelector(`[data-idx="${active}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [active]);
+
+  const messages = useMemo(() => {
+    if (!conversation) return [];
+    return messageRanges(text).map((r) => {
+      const fs = items.filter((f) => f.tone !== "writing" && f.start >= r.start && f.start < r.end);
+      const worst: Severity | null = fs.some((f) => f.tone === "high")
+        ? "high"
+        : fs.some((f) => f.tone === "medium")
+          ? "medium"
+          : fs.length
+            ? "low"
+            : null;
+      return { ...r, preview: text.slice(r.start, r.end), count: fs.length, worst };
     });
-  }, [text, multi, customWords, showLow]);
+  }, [conversation, text, items]);
 
-  const flagged = results.filter((r) => r.result.verdict !== "safe").length;
+  /* ---------- actions ---------- */
+  function selectRange(start: number, end: number) {
+    const ta = taRef.current;
+    if (!ta) return;
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(start, end);
+    setCursor(start);
+    const mark = document.querySelector(`[data-mark-start="${start}"]`) as HTMLElement | null;
+    (mark ?? ta).scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+
+  function pick(i: number) {
+    setSelected(i);
+    selectRange(items[i].start, items[i].end);
+  }
+
+  function replace(item: Item, value: string) {
+    const next = text.slice(0, item.start) + value + text.slice(item.end);
+    const caret = item.start + value.length;
+    pendingSelection.current = [caret, caret];
+    setSelected(null);
+    setText(next);
+  }
+
+  function fixAllWriting() {
+    const fixable = items.filter((i) => i.writing && i.writing.replacements.length);
+    if (!fixable.length) return;
+    let next = text;
+    for (const i of [...fixable].sort((a, b) => b.start - a.start)) {
+      next = next.slice(0, i.start) + i.writing!.replacements[0] + next.slice(i.end);
+    }
+    setSelected(null);
+    setText(next);
+  }
+
+  function addToDictionary(word: string) {
+    setDictionary((d) => (d.includes(word.toLowerCase()) ? d : [...d, word.toLowerCase()]));
+  }
+
+  const updateCursor = () => {
+    const ta = taRef.current;
+    if (ta) setCursor(ta.selectionStart);
+  };
+
+  const visible = items.map((it, i) => ({ it, i })).filter(({ it }) => filter === "all" || it.tone === filter);
+  const filterTones = (["high", "medium", "low", "writing"] as Tone[]).filter((t) => counts[t] > 0);
+  const effectiveFilter: Filter = filter !== "all" && counts[filter] === 0 ? "all" : filter;
+
+  const verdictSub =
+    verdict === "empty"
+      ? VERDICT.empty.sub
+      : counts.writing > 0
+        ? `${verdict === "safe" ? "No policy issues." : VERDICT[verdict].sub} ${counts.writing} spelling & grammar suggestion${counts.writing > 1 ? "s" : ""}.`
+        : VERDICT[verdict].sub;
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-      {/* Input */}
-      <section className="flex flex-col gap-4">
-        <div className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm dark:border-white/10 dark:bg-neutral-900">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor="msg" className="text-sm font-semibold">
-              Fiverr message{multi ? "s" : ""}
-            </label>
-            <div className="flex rounded-lg bg-neutral-100 p-0.5 text-xs dark:bg-neutral-800">
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_440px] lg:grid-rows-[auto_1fr] lg:gap-x-6">
+      {/* ------------------------------ Editor ------------------------------ */}
+      <section className="flex flex-col gap-4 lg:col-start-1 lg:row-start-1">
+        <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+          {/* Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 px-4 py-2.5 dark:border-neutral-800">
+            <div className="inline-flex rounded-lg bg-neutral-100 p-0.5 text-[13px] dark:bg-neutral-800" role="tablist">
               {[
                 { v: false, l: "Single message" },
                 { v: true, l: "Conversation" },
               ].map((o) => (
                 <button
                   key={o.l}
-                  onClick={() => setMulti(o.v)}
-                  className={`rounded-md px-3 py-1.5 font-medium transition ${multi === o.v ? "bg-white shadow-sm dark:bg-neutral-700" : "text-neutral-500"}`}
+                  role="tab"
+                  aria-selected={conversation === o.v}
+                  onClick={() => setConversation(o.v)}
+                  className={`rounded-md px-3 py-1 font-medium transition ${
+                    conversation === o.v
+                      ? "bg-white text-neutral-900 shadow-sm dark:bg-neutral-700 dark:text-white"
+                      : "text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200"
+                  }`}
                 >
                   {o.l}
                 </button>
               ))}
             </div>
+            <div className="flex items-center gap-1">
+              <ToolbarButton
+                aria-label="Copy message"
+                disabled={!text}
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(text);
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 1500);
+                  } catch {}
+                }}
+              >
+                {copied ? <CheckIcon /> : <CopyIcon />}
+                <span className="hidden sm:inline">{copied ? "Copied" : "Copy"}</span>
+              </ToolbarButton>
+              <ToolbarButton
+                aria-label="Clear message"
+                disabled={!text}
+                onClick={() => {
+                  setText("");
+                  setSelected(null);
+                  setCursor(null);
+                  taRef.current?.focus();
+                }}
+              >
+                <TrashIcon />
+                <span className="hidden sm:inline">Clear</span>
+              </ToolbarButton>
+            </div>
           </div>
-          <textarea
-            id="msg"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            rows={10}
-            placeholder={multi ? "Paste a conversation. Separate messages with a blank line or ---" : "Paste or type a Fiverr message…"}
-            className="w-full resize-y rounded-xl border border-black/10 bg-neutral-50 p-3 text-sm leading-relaxed outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-white/10 dark:bg-neutral-950"
-          />
-          <div className="mt-2 flex items-center justify-between text-xs text-neutral-500">
-            <span>{text.length} characters</span>
-            <button onClick={() => setText("")} className="hover:text-neutral-800 dark:hover:text-neutral-200">
-              Clear
-            </button>
+
+          {/* Highlight layer + transparent textarea on top.
+              spellCheck is on so the browser's own spell checker and the
+              Grammarly extension both work on this textarea. */}
+          <div className="relative">
+            <div aria-hidden className={`${EDITOR_TEXT} pointer-events-none absolute inset-0 text-transparent`}>
+              <Highlights text={text} items={items} active={active} />
+              {"\n"}
+            </div>
+            <textarea
+              ref={taRef}
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                setSelected(null);
+                setCursor(e.target.selectionStart);
+              }}
+              onSelect={updateCursor}
+              onClick={updateCursor}
+              onKeyUp={updateCursor}
+              onBlur={() => setCursor(null)}
+              spellCheck
+              lang="en"
+              placeholder={
+                conversation
+                  ? "Paste a conversation here. Separate messages with a blank line."
+                  : "Type or paste your Fiverr message here…"
+              }
+              className={`${EDITOR_TEXT} relative block w-full resize-none overflow-hidden bg-transparent text-neutral-900 caret-emerald-600 outline-none placeholder:text-neutral-400 dark:text-neutral-100`}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-3 border-t border-neutral-200 px-4 py-2 text-xs text-neutral-500 dark:border-neutral-800">
+            <span>
+              {text.length.toLocaleString()} characters · {text.trim() ? text.trim().split(/\s+/).length : 0} words
+            </span>
+            <span className="hidden items-center gap-3 sm:flex">
+              {(["high", "medium", "low", "writing"] as Tone[]).map((s) => (
+                <span key={s} className="flex items-center gap-1.5">
+                  <span className={`h-1.5 w-3 rounded-full ${TONE[s].dot}`} />
+                  {s === "writing" ? "Spelling & grammar" : `${TONE[s].label} risk`}
+                </span>
+              ))}
+            </span>
           </div>
         </div>
 
-        <div className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm dark:border-white/10 dark:bg-neutral-900">
-          <p className="mb-2 text-sm font-semibold">Try a sample</p>
-          <div className="flex flex-wrap gap-2">
-            {SAMPLES.map((s) => (
+        {/* Conversation breakdown */}
+        {conversation && messages.length > 0 && (
+          <div className="rounded-2xl border border-neutral-200 bg-white p-2 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+            <p className="px-2 pb-1 pt-1 text-xs font-medium uppercase tracking-wide text-neutral-500">
+              {messages.filter((m) => m.count).length} of {messages.length} messages need attention
+            </p>
+            <ul>
+              {messages.map((m, i) => (
+                <li key={i}>
+                  <button
+                    onClick={() => selectRange(m.start, m.end)}
+                    className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-sm hover:bg-neutral-50 dark:hover:bg-neutral-800/60"
+                  >
+                    <span className="w-6 shrink-0 text-xs tabular-nums text-neutral-400">#{i + 1}</span>
+                    <span className="min-w-0 flex-1 truncate text-neutral-700 dark:text-neutral-300">{m.preview}</span>
+                    {m.worst ? (
+                      <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${TONE[m.worst].pill}`}>
+                        {m.count} issue{m.count > 1 ? "s" : ""}
+                      </span>
+                    ) : (
+                      <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/30">
+                        Clean
+                      </span>
+                    )}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
+
+      {/* ------------------------------ Settings ---------------------------- */}
+      <section className="order-last lg:order-none lg:col-start-1 lg:row-start-2">
+        <details className="group rounded-2xl border border-neutral-200 bg-white shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+          <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-medium">
+            <span className="flex items-center gap-2">
+              <SettingsIcon />
+              Detection settings
+            </span>
+            <span className="text-neutral-400 transition group-open:rotate-180">
+              <ChevronIcon />
+            </span>
+          </summary>
+          <div className="flex flex-col gap-5 border-t border-neutral-200 px-4 py-4 dark:border-neutral-800">
+            <label className="flex items-start justify-between gap-4">
+              <span>
+                <span className="block text-sm font-medium">Spelling &amp; grammar check</span>
+                <span className="block text-xs text-neutral-500">
+                  Underlines misspelled words and common grammar mistakes in purple, with one-click fixes. Works alongside
+                  the Grammarly browser extension and your browser&apos;s spell checker.
+                </span>
+              </span>
+              <Switch checked={checkWriting} onChange={setCheckWriting} />
+            </label>
+            <div>
+              <label htmlFor="custom" className="block text-sm font-medium">
+                Your blocked words
+              </label>
+              <p className="mb-2 text-xs text-neutral-500">Comma separated. Saved in this browser only.</p>
+              <input
+                id="custom"
+                value={customInput}
+                onChange={(e) => setCustomInput(e.target.value)}
+                placeholder="e.g. urgent, guarantee, cheap"
+                className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-neutral-700 dark:bg-neutral-950"
+              />
+            </div>
+            {dictionary.length > 0 && (
+              <div>
+                <p className="text-sm font-medium">Your dictionary</p>
+                <p className="mb-2 text-xs text-neutral-500">Words you added are never marked as misspelled.</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {dictionary.map((w) => (
+                    <span
+                      key={w}
+                      className="flex items-center gap-1 rounded-full bg-neutral-100 py-0.5 pl-2.5 pr-1 text-xs dark:bg-neutral-800"
+                    >
+                      {w}
+                      <button
+                        aria-label={`Remove ${w}`}
+                        onClick={() => setDictionary((d) => d.filter((x) => x !== w))}
+                        className="grid h-4 w-4 place-items-center rounded-full text-neutral-400 hover:bg-neutral-200 hover:text-neutral-700 dark:hover:bg-neutral-700"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </details>
+      </section>
+
+      {/* ------------------------------ Results ----------------------------- */}
+      <aside className="flex flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm lg:sticky lg:top-6 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:max-h-[calc(100vh-3rem)] dark:border-neutral-800 dark:bg-neutral-900">
+        <div className="flex items-center gap-4 border-b border-neutral-200 p-5 dark:border-neutral-800">
+          <ScoreRing score={score} color={VERDICT[verdict].color} />
+          <div className="min-w-0">
+            <p className="font-semibold">{VERDICT[verdict].title}</p>
+            <p className="text-sm text-neutral-500">{verdictSub}</p>
+            {counts.writing > 0 && (
               <button
-                key={s.label}
-                onClick={() => {
-                  setText(s.text);
-                  setMulti(s.label.includes("Conversation"));
-                }}
-                className="rounded-full border border-black/10 px-3 py-1 text-xs hover:border-emerald-500 hover:text-emerald-700 dark:border-white/15 dark:hover:text-emerald-300"
+                onClick={fixAllWriting}
+                className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm hover:bg-violet-700"
               >
-                {s.label}
+                <WandIcon />
+                Fix all spelling &amp; grammar
               </button>
+            )}
+          </div>
+        </div>
+
+        {items.length > 0 && (
+          <div className="flex gap-1.5 overflow-x-auto border-b border-neutral-200 px-5 py-3 dark:border-neutral-800">
+            <FilterChip on={effectiveFilter === "all"} onClick={() => setFilter("all")}>
+              All <span className="tabular-nums opacity-60">{items.length}</span>
+            </FilterChip>
+            {filterTones.map((s) => (
+              <FilterChip key={s} on={effectiveFilter === s} onClick={() => setFilter(filter === s ? "all" : s)}>
+                <span className={`h-2 w-2 rounded-full ${TONE[s].dot}`} />
+                {s === "writing" ? "Spelling" : TONE[s].label} <span className="tabular-nums opacity-60">{counts[s]}</span>
+              </FilterChip>
             ))}
           </div>
-        </div>
-
-        <div className="rounded-2xl border border-black/10 bg-white p-4 shadow-sm dark:border-white/10 dark:bg-neutral-900">
-          <label htmlFor="custom" className="text-sm font-semibold">
-            Custom blocked words
-          </label>
-          <p className="mb-2 text-xs text-neutral-500">Comma separated. Saved in this browser.</p>
-          <input
-            id="custom"
-            value={customInput}
-            onChange={(e) => setCustomInput(e.target.value)}
-            placeholder="e.g. urgent, guarantee, cheap"
-            className="w-full rounded-lg border border-black/10 bg-neutral-50 px-3 py-2 text-sm outline-none focus:border-emerald-500 dark:border-white/10 dark:bg-neutral-950"
-          />
-          <label className="mt-3 flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={showLow} onChange={(e) => setShowLow(e.target.checked)} className="accent-emerald-600" />
-            Show low-risk trigger words
-          </label>
-        </div>
-      </section>
-
-      {/* Results */}
-      <section className="flex flex-col gap-4">
-        {multi && results.length > 0 && (
-          <div className="rounded-2xl border border-black/10 bg-white p-4 text-sm shadow-sm dark:border-white/10 dark:bg-neutral-900">
-            <span className="font-semibold">{flagged}</span> of <span className="font-semibold">{results.length}</span> messages flagged
-          </div>
         )}
-        {results.length === 0 && (
-          <div className="rounded-2xl border border-dashed border-black/15 p-10 text-center text-sm text-neutral-500 dark:border-white/15">
-            Paste a message to check it against Fiverr&apos;s policies.
-          </div>
-        )}
-        {results.map((r, i) => (
-          <ResultCard key={i} index={multi ? i + 1 : undefined} result={r.result} />
-        ))}
-      </section>
+
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {verdict === "empty" && (
+            <EmptyState icon={<ShieldIcon />} title="Nothing to check yet">
+              Policy problems, spelling and grammar mistakes will be highlighted right inside your message.
+            </EmptyState>
+          )}
+          {text.trim() && items.length === 0 && (
+            <EmptyState icon={<CheckCircleIcon />} title="No issues found" tone="good">
+              This message follows Fiverr&apos;s communication rules.
+            </EmptyState>
+          )}
+          {visible.length > 0 && (
+            <ol ref={listRef} className="flex flex-col gap-2 p-3">
+              {visible.map(({ it, i }) => (
+                <IssueItem
+                  key={it.key}
+                  item={it}
+                  n={i + 1}
+                  active={active === i}
+                  onSelect={() => pick(i)}
+                  onReplace={(v) => replace(it, v)}
+                  onIgnore={it.writing?.kind === "spelling" ? () => addToDictionary(it.match) : undefined}
+                />
+              ))}
+            </ol>
+          )}
+        </div>
+      </aside>
     </div>
   );
 }
 
-function ResultCard({ result, index }: { result: AnalysisResult; index?: number }) {
-  const v = VERDICT[result.verdict];
-  const grouped = useMemo(() => {
-    const map = new Map<string, Finding[]>();
-    for (const f of result.findings) {
-      const k = f.ruleId;
-      map.set(k, [...(map.get(k) ?? []), f]);
-    }
-    return [...map.values()];
-  }, [result.findings]);
+/* ------------------------------------------------------------------ */
+/* Pieces                                                              */
+/* ------------------------------------------------------------------ */
+
+function Highlights({ text, items, active }: { text: string; items: Item[]; active: number | null }) {
+  const out: React.ReactNode[] = [];
+  let cursor = 0;
+  items.forEach((f, i) => {
+    if (f.start < cursor) return;
+    if (f.start > cursor) out.push(text.slice(cursor, f.start));
+    out.push(
+      <mark
+        key={i}
+        data-mark-start={f.start}
+        className={`rounded-[3px] bg-transparent text-transparent transition-colors ${active === i ? TONE[f.tone].markActive : TONE[f.tone].mark}`}
+      >
+        {text.slice(f.start, f.end)}
+      </mark>,
+    );
+    cursor = f.end;
+  });
+  out.push(text.slice(cursor));
+  return <>{out}</>;
+}
+
+function IssueItem({
+  item,
+  n,
+  active,
+  onSelect,
+  onReplace,
+  onIgnore,
+}: {
+  item: Item;
+  n: number;
+  active: boolean;
+  onSelect: () => void;
+  onReplace: (v: string) => void;
+  onIgnore?: () => void;
+}) {
+  const t = TONE[item.tone];
+  const f = item.finding;
+  const w = item.writing;
+  const shown = item.match.trim() ? item.match : "␣".repeat(Math.min(item.match.length, 3));
 
   return (
-    <article className="overflow-hidden rounded-2xl border border-black/10 bg-white shadow-sm dark:border-white/10 dark:bg-neutral-900">
-      <header className={`flex items-center justify-between gap-4 border-b px-4 py-3 ${v.cls}`}>
-        <div>
-          <p className="font-semibold">
-            {index ? `Message ${index} · ` : ""}
-            {v.title}
-          </p>
-          <p className="text-xs opacity-80">{v.text}</p>
-        </div>
-        <div className="text-right">
-          <p className="text-2xl font-bold tabular-nums">{result.score}</p>
-          <p className="text-[10px] uppercase tracking-wide opacity-70">risk score</p>
-        </div>
-      </header>
-
-      <div className="p-4">
-        <div className="whitespace-pre-wrap break-words rounded-xl bg-neutral-50 p-3 text-sm leading-7 dark:bg-neutral-950">
-          {result.segments.map((s, i) =>
-            s.finding ? (
-              <mark
-                key={i}
-                title={`${s.finding.label}: ${s.finding.reason}`}
-                className={`cursor-help rounded px-0.5 ${SEV_STYLE[s.finding.severity].mark}`}
-              >
-                {s.text}
-              </mark>
-            ) : (
-              <span key={i}>{s.text}</span>
-            ),
-          )}
-        </div>
-
-        {result.findings.length > 0 && (
-          <>
-            <div className="mt-3 flex flex-wrap gap-3 text-xs text-neutral-600 dark:text-neutral-400">
-              {(["high", "medium", "low"] as Severity[]).map((s) => (
-                <span key={s} className="flex items-center gap-1.5">
-                  <span className={`h-2 w-2 rounded-full ${SEV_STYLE[s].dot}`} />
-                  {result.findings.filter((f) => f.severity === s).length} {s}
-                </span>
-              ))}
+    <li data-idx={n - 1}>
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={onSelect}
+        onKeyDown={(e) => {
+          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            onSelect();
+          }
+        }}
+        className={`cursor-pointer rounded-xl border p-3 text-left outline-none transition focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
+          active
+            ? "border-neutral-300 bg-neutral-50 shadow-sm dark:border-neutral-600 dark:bg-neutral-800/70"
+            : "border-transparent hover:border-neutral-200 hover:bg-neutral-50 dark:hover:border-neutral-700 dark:hover:bg-neutral-800/40"
+        }`}
+      >
+        <div className="flex items-start gap-3">
+          <span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold ${t.num}`}>
+            {n}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-sm font-semibold">“{shown}”</span>
+              <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${t.pill}`}>
+                {w ? (w.kind === "spelling" ? "Spelling" : "Grammar") : t.label}
+              </span>
             </div>
-            <ul className="mt-4 flex flex-col gap-3">
-              {grouped.map((group) => {
-                const f = group[0];
-                return (
-                  <li key={f.ruleId} className="rounded-xl border border-black/10 p-3 dark:border-white/10">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className={`rounded-md px-2 py-0.5 text-[11px] font-semibold uppercase ring-1 ring-inset ${SEV_STYLE[f.severity].badge}`}>
-                        {f.severity}
-                      </span>
-                      <span className="text-sm font-semibold">{f.label}</span>
-                      <span className="text-xs text-neutral-500">· {f.categoryTitle}</span>
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {group.map((g, i) => (
-                        <code key={i} className="rounded bg-neutral-100 px-1.5 py-0.5 text-xs dark:bg-neutral-800">
-                          {g.match}
-                        </code>
-                      ))}
-                    </div>
-                    <p className="mt-2 text-sm text-neutral-700 dark:text-neutral-300">{f.reason}</p>
-                    <p className="mt-1 text-sm text-emerald-700 dark:text-emerald-400">
-                      <span className="font-semibold">Instead: </span>
-                      {f.suggestion}
-                    </p>
-                  </li>
-                );
-              })}
-            </ul>
-          </>
-        )}
+            <p className="mt-0.5 text-xs text-neutral-500">{f ? f.label : w!.label}</p>
+
+            {f && (
+              <>
+                {active && <p className="mt-2 text-[13px] leading-5 text-neutral-700 dark:text-neutral-300">{f.reason}</p>}
+                <div className="mt-2 flex gap-2 rounded-lg bg-emerald-50 px-2.5 py-2 text-[13px] leading-5 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300">
+                  <span className="mt-0.5 shrink-0">
+                    <BulbIcon />
+                  </span>
+                  <span>{f.suggestion}</span>
+                </div>
+              </>
+            )}
+
+            {w && (
+              <>
+                {active && <p className="mt-1.5 text-[13px] leading-5 text-neutral-700 dark:text-neutral-300">{w.message}</p>}
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {w.replacements.map((r) => (
+                    <button
+                      key={r}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onReplace(r);
+                      }}
+                      className="rounded-md bg-violet-600 px-2.5 py-1 text-[13px] font-medium text-white shadow-sm hover:bg-violet-700"
+                    >
+                      {r.trim() ? r : "Fix spacing"}
+                    </button>
+                  ))}
+                  {onIgnore && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onIgnore();
+                      }}
+                      className="rounded-md px-2 py-1 text-[13px] text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
+                    >
+                      Add to dictionary
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       </div>
-    </article>
+    </li>
   );
 }
+
+function ScoreRing({ score, color }: { score: number; color: string }) {
+  const r = 26;
+  const c = 2 * Math.PI * r;
+  return (
+    <div className="relative h-16 w-16 shrink-0">
+      <svg viewBox="0 0 64 64" className="h-16 w-16 -rotate-90">
+        <circle cx="32" cy="32" r={r} fill="none" strokeWidth="6" className="stroke-neutral-100 dark:stroke-neutral-800" />
+        <circle
+          cx="32"
+          cy="32"
+          r={r}
+          fill="none"
+          stroke={color}
+          strokeWidth="6"
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={c - (c * score) / 100}
+          style={{ transition: "stroke-dashoffset .4s ease, stroke .4s ease" }}
+        />
+      </svg>
+      <div className="absolute inset-0 grid place-items-center">
+        <span className="text-lg font-bold tabular-nums leading-none">{score}</span>
+      </div>
+    </div>
+  );
+}
+
+function EmptyState({
+  icon,
+  title,
+  children,
+  tone,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  children: React.ReactNode;
+  tone?: "good";
+}) {
+  return (
+    <div className="flex flex-col items-center px-6 py-12 text-center">
+      <div
+        className={`mb-3 grid h-11 w-11 place-items-center rounded-full ${
+          tone === "good"
+            ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400"
+            : "bg-neutral-100 text-neutral-400 dark:bg-neutral-800"
+        }`}
+      >
+        {icon}
+      </div>
+      <p className="text-sm font-medium">{title}</p>
+      <p className="mt-1 max-w-[260px] text-sm text-neutral-500">{children}</p>
+    </div>
+  );
+}
+
+function FilterChip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
+        on
+          ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
+          : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function ToolbarButton({ children, ...p }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      {...p}
+      className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] text-neutral-600 hover:bg-neutral-100 disabled:pointer-events-none disabled:opacity-40 dark:text-neutral-400 dark:hover:bg-neutral-800"
+    >
+      {children}
+    </button>
+  );
+}
+
+function Switch({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className={`relative mt-0.5 h-6 w-10 shrink-0 rounded-full transition ${checked ? "bg-emerald-600" : "bg-neutral-300 dark:bg-neutral-700"}`}
+    >
+      <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${checked ? "left-[18px]" : "left-0.5"}`} />
+    </button>
+  );
+}
+
+/* ------------------------------ Icons ------------------------------ */
+
+const I = (d: React.ReactNode, size = 16) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    {d}
+  </svg>
+);
+const CopyIcon = () => I(<><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>, 14);
+const CheckIcon = () => I(<path d="M20 6 9 17l-5-5" />, 14);
+const TrashIcon = () => I(<><path d="M3 6h18" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></>, 14);
+const ChevronIcon = () => I(<path d="m6 9 6 6 6-6" />);
+const SettingsIcon = () => I(<><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" /></>);
+const BulbIcon = () => I(<><path d="M9 18h6M10 22h4" /><path d="M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z" /></>, 14);
+const ShieldIcon = () => I(<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />, 20);
+const WandIcon = () => I(<><path d="m15 4 5 5L9 20l-5-5z" /><path d="M14 6l4 4" /></>, 12);
+const CheckCircleIcon = () => I(<><circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" /></>, 20);
