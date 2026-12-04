@@ -1,0 +1,128 @@
+import {
+  CATEGORY_INFO,
+  RULES,
+  SEVERITY_RANK,
+  SEVERITY_WEIGHT,
+  type Category,
+  type Rule,
+  type Severity,
+} from "./rules";
+
+export interface Finding {
+  ruleId: string;
+  category: Category;
+  categoryTitle: string;
+  severity: Severity;
+  label: string;
+  match: string;
+  start: number;
+  end: number;
+  reason: string;
+  suggestion: string;
+}
+
+export type Verdict = "safe" | "caution" | "risky";
+
+export interface AnalysisResult {
+  verdict: Verdict;
+  score: number; // 0 (clean) – 100 (very risky)
+  findings: Finding[];
+  counts: Record<Severity, number>;
+  segments: Segment[];
+}
+
+export interface Segment {
+  text: string;
+  finding?: Finding;
+}
+
+/** Matches that are never a problem (Fiverr's own links, etc.). */
+const ALLOWLIST = [/fiverr\.com/i, /^fiverr$/i];
+
+function customRule(words: string[]): Rule | null {
+  const clean = words.map((w) => w.trim()).filter(Boolean);
+  if (!clean.length) return null;
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return {
+    id: "custom",
+    category: "trigger",
+    severity: "medium",
+    label: "Custom blocked word",
+    patterns: [new RegExp(`(?<![\\w])(?:${clean.map(esc).join("|")})(?![\\w])`, "gi")],
+    reason: "This word is in your custom blocked list.",
+    suggestion: "Rephrase without this word.",
+  };
+}
+
+export function analyzeMessage(text: string, customWords: string[] = []): AnalysisResult {
+  const rules = [...RULES];
+  const custom = customRule(customWords);
+  if (custom) rules.push(custom);
+
+  const raw: Finding[] = [];
+  for (const rule of rules) {
+    for (const pattern of rule.patterns) {
+      const re = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : pattern.flags + "g");
+      for (const m of text.matchAll(re)) {
+        const match = m[0].trim();
+        if (!match || ALLOWLIST.some((a) => a.test(match))) continue;
+        const start = (m.index ?? 0) + m[0].indexOf(match);
+        raw.push({
+          ruleId: rule.id,
+          category: rule.category,
+          categoryTitle: CATEGORY_INFO[rule.category].title,
+          severity: rule.severity,
+          label: rule.label,
+          match,
+          start,
+          end: start + match.length,
+          reason: rule.reason,
+          suggestion: rule.suggestion,
+        });
+      }
+    }
+  }
+
+  // Resolve overlaps: keep highest severity, then longest match.
+  raw.sort(
+    (a, b) =>
+      SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity] ||
+      b.end - b.start - (a.end - a.start) ||
+      a.start - b.start,
+  );
+  const findings: Finding[] = [];
+  for (const f of raw) {
+    if (findings.some((k) => f.start < k.end && k.start < f.end)) continue;
+    findings.push(f);
+  }
+  findings.sort((a, b) => a.start - b.start);
+
+  const counts: Record<Severity, number> = { high: 0, medium: 0, low: 0 };
+  for (const f of findings) counts[f.severity]++;
+
+  const score = Math.min(
+    100,
+    findings.reduce((sum, f) => sum + SEVERITY_WEIGHT[f.severity], 0),
+  );
+  const verdict: Verdict = counts.high > 0 || score >= 40 ? "risky" : score > 0 ? "caution" : "safe";
+
+  // Build segments for highlighting.
+  const segments: Segment[] = [];
+  let cursor = 0;
+  for (const f of findings) {
+    if (f.start > cursor) segments.push({ text: text.slice(cursor, f.start) });
+    segments.push({ text: text.slice(f.start, f.end), finding: f });
+    cursor = f.end;
+  }
+  if (cursor < text.length) segments.push({ text: text.slice(cursor) });
+
+  return { verdict, score, findings, counts, segments };
+}
+
+/** Splits a pasted conversation into individual messages (blank line or "---" separated). */
+export function splitMessages(text: string): string[] {
+  return text
+    .split(/\n\s*(?:-{3,}\s*)?\n/)
+    .map((m) => m.trim())
+    .filter(Boolean);
+}
