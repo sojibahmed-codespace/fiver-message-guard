@@ -1,8 +1,8 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import { login } from "../actions";
-import { Alert, Field, SubmitButton } from "@/components/admin/ui";
+import { login } from "../auth/actions";
+import { Alert, Field, PasswordInput, SubmitButton } from "@/components/admin/ui";
 import { inputCls } from "@/components/admin/styles";
 
 export default function LoginForm({ next }: { next: string }) {
@@ -18,14 +18,13 @@ export default function LoginForm({ next }: { next: string }) {
           type="email"
           autoComplete="username"
           required
-          autoFocus
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           className={inputCls}
         />
       </Field>
       <Field label="Password">
-        <input name="password" type="password" autoComplete="current-password" required className={inputCls} />
+        <PasswordInput name="password" autoComplete="current-password" required />
       </Field>
       <Alert state={state} />
       <SubmitButton pendingText="Signing in…" className="w-full">

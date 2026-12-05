@@ -1,19 +1,30 @@
 import "server-only";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { count, eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { getDb, schema } from "@/db";
+import type { Role } from "@/db/schema";
 import { SESSION_COOKIE, SESSION_DAYS, signSession, verifySession } from "./session-token";
 
-export interface Admin {
+export interface User {
   id: number;
   email: string;
   name: string;
+  avatarUrl: string;
+  role: Role;
 }
 
-export async function createSession(admin: Admin) {
-  const token = await signSession({ sub: String(admin.id), email: admin.email });
+const userColumns = {
+  id: schema.users.id,
+  email: schema.users.email,
+  name: schema.users.name,
+  avatarUrl: schema.users.avatarUrl,
+  role: schema.users.role,
+};
+
+export async function createSession(user: Pick<User, "id" | "email">) {
+  const token = await signSession({ sub: String(user.id), email: user.email });
   (await cookies()).set(SESSION_COOKIE, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
@@ -27,39 +38,73 @@ export async function destroySession() {
   (await cookies()).delete(SESSION_COOKIE);
 }
 
-/** The signed-in admin, or null. Also confirms the account still exists. */
-export async function getCurrentAdmin(): Promise<Admin | null> {
+/** The signed-in user, or null. Reads the role fresh from the database. */
+export async function getCurrentUser(): Promise<User | null> {
   const session = await verifySession((await cookies()).get(SESSION_COOKIE)?.value);
   if (!session) return null;
   const db = await getDb();
-  const [admin] = await db
-    .select({ id: schema.admins.id, email: schema.admins.email, name: schema.admins.name })
-    .from(schema.admins)
-    .where(eq(schema.admins.id, Number(session.sub)));
-  return admin ?? null;
+  const [user] = await db.select(userColumns).from(schema.users).where(eq(schema.users.id, Number(session.sub)));
+  return user ?? null;
+}
+
+/** Use on pages and actions that need any signed-in user. */
+export async function requireUser(next = "/account"): Promise<User> {
+  const user = await getCurrentUser();
+  if (!user) redirect(`/login?next=${encodeURIComponent(next)}`);
+  return user;
 }
 
 /** Use at the top of every admin page and server action. */
-export async function requireAdmin(): Promise<Admin> {
-  const admin = await getCurrentAdmin();
-  if (!admin) redirect("/admin/login");
-  return admin;
+export async function requireAdmin(): Promise<User> {
+  const user = await requireUser("/admin");
+  if (user.role !== "admin") redirect("/account?denied=1");
+  return user;
 }
 
-export async function adminCount(): Promise<number> {
+/**
+ * Signs in a Google user. Creates the account on first sign-in: the very first
+ * account becomes "admin", everyone after that is a normal "user".
+ */
+export async function upsertGoogleUser(email: string, name: string, avatarUrl: string): Promise<User> {
   const db = await getDb();
-  const [{ n }] = await db.select({ n: count() }).from(schema.admins);
-  return n;
+  const [user] = await db
+    .insert(schema.users)
+    .values({
+      email,
+      name,
+      avatarUrl,
+      // Decided inside the INSERT so two simultaneous first sign-ins can't both read "no users yet" early.
+      role: sql`case when exists (select 1 from ${schema.users}) then 'user' else 'admin' end`,
+      lastLoginAt: new Date(),
+    })
+    .onConflictDoUpdate({
+      target: schema.users.email,
+      set: {
+        lastLoginAt: new Date(),
+        avatarUrl: avatarUrl || sql`${schema.users.avatarUrl}`,
+        name: sql`case when ${schema.users.name} = '' then ${name} else ${schema.users.name} end`,
+      },
+    })
+    .returning(userColumns);
+  return user;
 }
 
 export const hashPassword = (password: string) => bcrypt.hash(password, 12);
 
-export async function verifyCredentials(email: string, password: string): Promise<Admin | null> {
+/** False for users who only sign in with Google. */
+export async function hasPassword(userId: number): Promise<boolean> {
   const db = await getDb();
-  const [row] = await db.select().from(schema.admins).where(eq(schema.admins.email, email.trim().toLowerCase()));
-  // Compare against a dummy hash when the user doesn't exist, so timing doesn't reveal valid emails.
+  const [row] = await db.select({ h: schema.users.passwordHash }).from(schema.users).where(eq(schema.users.id, userId));
+  return !!row?.h;
+}
+
+export async function verifyCredentials(email: string, password: string): Promise<User | null> {
+  const db = await getDb();
+  const [row] = await db.select().from(schema.users).where(eq(schema.users.email, email.trim().toLowerCase()));
+  // Compare against a dummy hash when there is no password, so timing doesn't reveal valid emails.
   const ok = await bcrypt.compare(password, row?.passwordHash ?? "$2a$12$uSOe6jLGWo9n9VlxqLdc4ub.2nC5RjlB63jWMdIcncuOfMqyRKLvu");
-  return row && ok ? { id: row.id, email: row.email, name: row.name } : null;
+  if (!row?.passwordHash || !ok) return null;
+  return { id: row.id, email: row.email, name: row.name, avatarUrl: row.avatarUrl, role: row.role };
 }
 
 /* ---------- simple in-memory login throttling (per IP) ---------- */
@@ -86,4 +131,9 @@ export function recordFailure(ip: string) {
 
 export function clearFailures(ip: string) {
   attempts.delete(ip);
+}
+
+/** Only allow redirects to paths on this site. */
+export function safeNext(next: string | null | undefined, fallback = "/account"): string {
+  return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : fallback;
 }

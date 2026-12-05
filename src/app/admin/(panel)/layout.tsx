@@ -2,7 +2,8 @@ import Link from "next/link";
 import AdminNav from "@/components/admin/AdminNav";
 import { buttonCls } from "@/components/admin/styles";
 import { requireAdmin } from "@/lib/auth";
-import { logout } from "../actions";
+import { Avatar } from "@/components/UserMenu";
+import { logout } from "../../auth/actions";
 
 export const metadata = { title: "Admin", robots: { index: false } };
 
@@ -20,7 +21,10 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             <Link href="/" target="_blank" className={buttonCls("ghost")}>
               View site ↗
             </Link>
-            <span className="hidden text-neutral-500 sm:inline">{admin.email}</span>
+            <Link href="/account" title="Your account" className="hidden items-center gap-2 text-neutral-500 hover:text-neutral-800 sm:flex dark:hover:text-neutral-200">
+              <Avatar user={admin} size={26} />
+              {admin.email}
+            </Link>
             <form action={logout}>
               <button className={buttonCls("secondary")}>Sign out</button>
             </form>

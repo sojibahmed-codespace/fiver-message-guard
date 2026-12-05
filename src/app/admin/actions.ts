@@ -5,18 +5,7 @@ import { redirect } from "next/navigation";
 import { and, count, eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
-import {
-  adminCount,
-  clearFailures,
-  clientIp,
-  createSession,
-  destroySession,
-  hashPassword,
-  isLocked,
-  recordFailure,
-  requireAdmin,
-  verifyCredentials,
-} from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import { DEFAULT_SETTINGS, getDisabledRuleIds } from "@/lib/data";
 import { CATEGORY_INFO, RULES } from "@/lib/rules";
 
@@ -42,64 +31,6 @@ function slugify(text: string) {
 
 const str = (fd: FormData, key: string) => String(fd.get(key) ?? "").trim();
 const firstError = (e: z.ZodError) => e.issues[0]?.message ?? "Please check the form.";
-
-/* ------------------------------------------------------------------ */
-/* Auth                                                                */
-/* ------------------------------------------------------------------ */
-
-const credentials = z.object({
-  email: z.string().email("Enter a valid email address."),
-  password: z.string().min(1, "Enter your password."),
-});
-
-export async function login(_: FormState, fd: FormData): Promise<FormState> {
-  const ip = await clientIp();
-  if (isLocked(ip)) return { error: "Too many failed attempts. Please try again in 15 minutes." };
-
-  const parsed = credentials.safeParse({ email: str(fd, "email"), password: String(fd.get("password") ?? "") });
-  if (!parsed.success) return { error: firstError(parsed.error) };
-
-  const admin = await verifyCredentials(parsed.data.email, parsed.data.password);
-  if (!admin) {
-    recordFailure(ip);
-    return { error: "Incorrect email or password." };
-  }
-  clearFailures(ip);
-  await createSession(admin);
-
-  const next = str(fd, "next");
-  redirect(next.startsWith("/admin") && !next.startsWith("//") ? next : "/admin");
-}
-
-export async function logout() {
-  await destroySession();
-  redirect("/admin/login");
-}
-
-const newAdmin = z.object({
-  name: z.string().max(80),
-  email: z.string().email("Enter a valid email address."),
-  password: z.string().min(8, "Password must be at least 8 characters."),
-});
-
-export async function setupFirstAdmin(_: FormState, fd: FormData): Promise<FormState> {
-  if ((await adminCount()) > 0) return { error: "An admin account already exists. Please sign in." };
-  const parsed = newAdmin.safeParse({ name: str(fd, "name"), email: str(fd, "email"), password: String(fd.get("password") ?? "") });
-  if (!parsed.success) return { error: firstError(parsed.error) };
-  if (parsed.data.password !== String(fd.get("confirm") ?? "")) return { error: "Passwords don't match." };
-
-  const db = await getDb();
-  const [admin] = await db
-    .insert(schema.admins)
-    .values({
-      name: parsed.data.name,
-      email: parsed.data.email.toLowerCase(),
-      passwordHash: await hashPassword(parsed.data.password),
-    })
-    .returning({ id: schema.admins.id, email: schema.admins.email, name: schema.admins.name });
-  await createSession(admin);
-  redirect("/admin");
-}
 
 /* ------------------------------------------------------------------ */
 /* Templates                                                           */
@@ -349,39 +280,26 @@ export async function saveSettings(_: FormState, fd: FormData): Promise<FormStat
 }
 
 /* ------------------------------------------------------------------ */
-/* Admin accounts                                                      */
+/* Users                                                               */
 /* ------------------------------------------------------------------ */
 
-export async function changePassword(_: FormState, fd: FormData): Promise<FormState> {
+/** Make a user an admin, or an admin a normal user. You can't change your own role. */
+export async function setUserRole(fd: FormData) {
   const me = await requireAdmin();
-  const current = String(fd.get("current") ?? "");
-  const next = String(fd.get("password") ?? "");
-  if (next.length < 8) return { error: "New password must be at least 8 characters." };
-  if (next !== String(fd.get("confirm") ?? "")) return { error: "New passwords don't match." };
-  if (!(await verifyCredentials(me.email, current))) return { error: "Your current password is incorrect." };
+  const id = Number(str(fd, "id"));
+  const role = str(fd, "role");
+  if (id === me.id || (role !== "admin" && role !== "user")) return;
   const db = await getDb();
-  await db.update(schema.admins).set({ passwordHash: await hashPassword(next) }).where(eq(schema.admins.id, me.id));
-  return { ok: "Password updated." };
+  await db.update(schema.users).set({ role }).where(eq(schema.users.id, id));
+  revalidatePath("/admin/users");
 }
 
-export async function addAdmin(_: FormState, fd: FormData): Promise<FormState> {
-  await requireAdmin();
-  const parsed = newAdmin.safeParse({ name: str(fd, "name"), email: str(fd, "email"), password: String(fd.get("password") ?? "") });
-  if (!parsed.success) return { error: firstError(parsed.error) };
-  const db = await getDb();
-  const email = parsed.data.email.toLowerCase();
-  const [exists] = await db.select({ id: schema.admins.id }).from(schema.admins).where(eq(schema.admins.email, email));
-  if (exists) return { error: "An admin with this email already exists." };
-  await db.insert(schema.admins).values({ name: parsed.data.name, email, passwordHash: await hashPassword(parsed.data.password) });
-  revalidatePath("/admin/account");
-  return { ok: `Added ${email}.` };
-}
-
-export async function removeAdmin(fd: FormData) {
+/** Delete a user's account. They can sign up again later as a normal user. */
+export async function removeUser(fd: FormData) {
   const me = await requireAdmin();
   const id = Number(str(fd, "id"));
   if (id === me.id) return;
   const db = await getDb();
-  await db.delete(schema.admins).where(and(eq(schema.admins.id, id), ne(schema.admins.id, me.id)));
-  revalidatePath("/admin/account");
+  await db.delete(schema.users).where(and(eq(schema.users.id, id), ne(schema.users.id, me.id)));
+  revalidatePath("/admin/users");
 }

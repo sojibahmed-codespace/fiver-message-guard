@@ -23,14 +23,14 @@ Brand names are also matched when obfuscated (`p a y p a l`, `p@ypal`, `what's a
 
 ## Admin panel
 
-Go to `/admin`. On the first visit you create the admin account at `/admin/setup` (this page locks itself once an admin exists). From the panel you can:
+Anyone can sign in with Google at `/login` (Supabase Auth). **The first account ever created becomes the admin; everyone after that is a normal user.** Signed-in users can set an optional password on `/account`. Admins open the panel at `/admin`, where they can:
 
 - add, edit, hide and delete templates (with a live policy check while you write)
 - add, rename, reorder and delete template categories
 - add your own blocked phrases and turn built-in policy rules on or off
 - add words the spell checker should never flag
 - change the site name and homepage text
-- change your password and add or remove other admins
+- see all users, make a user an admin (or back to a normal user), and delete accounts
 
 ### Database
 
@@ -41,7 +41,7 @@ Go to `/admin`. On the first visit you create the admin account at `/admin/setup
 | --- | --- |
 | `DATABASE_URL` | your Postgres connection string |
 | `AUTH_SECRET` | a long random string: `openssl rand -base64 32` |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | optional, creates the first admin automatically |
+| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | your Supabase project, for Google sign-in (enable the Google provider in Supabase) |
 
 Tables are created and filled with the default templates on first start. See `.env.example`.
 

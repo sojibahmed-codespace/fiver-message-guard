@@ -1,11 +1,18 @@
 import { boolean, integer, jsonb, pgTable, serial, text, timestamp } from "drizzle-orm/pg-core";
 
-export const admins = pgTable("admins", {
+export type Role = "admin" | "user";
+
+export const users = pgTable("users", {
   id: serial("id").primaryKey(),
   email: text("email").notNull().unique(),
   name: text("name").notNull().default(""),
-  passwordHash: text("password_hash").notNull(),
+  avatarUrl: text("avatar_url").notNull().default(""),
+  /** "admin" can open the admin panel; "user" is a normal signed-in user. */
+  role: text("role").$type<Role>().notNull().default("user"),
+  /** Null until the user sets a password; until then they sign in with Google only. */
+  passwordHash: text("password_hash"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
 });
 
 export const categories = pgTable("categories", {
@@ -53,12 +60,17 @@ export const settings = pgTable("settings", {
 
 /** SQL that creates the tables above. Safe to run repeatedly. */
 export const SCHEMA_SQL = [
-  `CREATE TABLE IF NOT EXISTS admins (
+  // The old admin-only accounts table, replaced by "users". Removes every old admin account.
+  `DROP TABLE IF EXISTS admins`,
+  `CREATE TABLE IF NOT EXISTS users (
     id serial PRIMARY KEY,
     email text NOT NULL UNIQUE,
     name text NOT NULL DEFAULT '',
-    password_hash text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now()
+    avatar_url text NOT NULL DEFAULT '',
+    role text NOT NULL DEFAULT 'user' CHECK (role IN ('admin', 'user')),
+    password_hash text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    last_login_at timestamptz
   )`,
   `CREATE TABLE IF NOT EXISTS categories (
     id text PRIMARY KEY,
@@ -95,4 +107,10 @@ export const SCHEMA_SQL = [
     key text PRIMARY KEY,
     value jsonb NOT NULL
   )`,
+  // On Supabase, tables in the public schema are reachable through the Data API with the
+  // public (publishable) key. Row Level Security with no policies blocks that access; the
+  // app itself connects as the table owner through DATABASE_URL and is not affected.
+  ...["users", "categories", "templates", "custom_rules", "dictionary_words", "settings"].map(
+    (t) => `ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`,
+  ),
 ];

@@ -1,7 +1,6 @@
 import "server-only";
 import { count, sql } from "drizzle-orm";
 import { drizzle as drizzlePg, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import bcrypt from "bcryptjs";
 import * as schema from "./schema";
 import { SEED_CATEGORIES, SEED_TEMPLATES } from "@/lib/templates";
 
@@ -52,18 +51,6 @@ async function init(db: DB) {
         })),
       )
       .onConflictDoNothing();
-  }
-
-  const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
-  const password = process.env.ADMIN_PASSWORD;
-  if (email && password) {
-    const [{ a }] = await db.select({ a: count() }).from(schema.admins);
-    if (a === 0) {
-      await db
-        .insert(schema.admins)
-        .values({ email, name: "Admin", passwordHash: await bcrypt.hash(password, 12) })
-        .onConflictDoNothing();
-    }
   }
 }
 

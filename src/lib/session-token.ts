@@ -4,11 +4,11 @@
  */
 import { jwtVerify, SignJWT } from "jose";
 
-export const SESSION_COOKIE = "fmg_admin";
+export const SESSION_COOKIE = "fmg_session";
 export const SESSION_DAYS = 7;
 
 export interface SessionPayload {
-  sub: string; // admin id
+  sub: string; // user id
   email: string;
 }
 
