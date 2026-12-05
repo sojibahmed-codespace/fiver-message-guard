@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { analyzeMessage, messageRanges, type Finding } from "@/lib/analyzer";
+import { analyzeMessage, messageRanges, type Finding, type PolicyConfig } from "@/lib/analyzer";
+import type { Template, TemplateCategoryInfo } from "@/lib/templates";
 import type { Severity } from "@/lib/rules";
 import { grammarIssues, useSpelling, type WritingIssue } from "@/lib/writing";
 import TemplateBrowser from "@/components/TemplateBrowser";
@@ -79,7 +80,16 @@ type Filter = Tone | "all";
 
 /* ------------------------------------------------------------------ */
 
-export default function MessageChecker() {
+interface Props {
+  templates: Template[];
+  categories: TemplateCategoryInfo[];
+  /** Custom and disabled rules from the admin panel. */
+  policyConfig: PolicyConfig;
+  /** Words the admin marked as always spelled correctly. */
+  siteDictionary: string[];
+}
+
+export default function MessageChecker({ templates, categories, policyConfig, siteDictionary }: Props) {
   const [text, setText] = useState("");
   const [conversation, setConversation] = useState(false);
   const [customInput, setCustomInput] = useState("");
@@ -136,9 +146,12 @@ export default function MessageChecker() {
     () => customInput.split(/[,\n]/).map((w) => w.trim()).filter(Boolean),
     [customInput],
   );
-  const ignored = useMemo(() => new Set(dictionary.map((w) => w.toLowerCase())), [dictionary]);
+  const ignored = useMemo(
+    () => new Set([...dictionary, ...siteDictionary].map((w) => w.toLowerCase())),
+    [dictionary, siteDictionary],
+  );
 
-  const policy = useMemo(() => analyzeMessage(text, customWords), [text, customWords]);
+  const policy = useMemo(() => analyzeMessage(text, customWords, policyConfig), [text, customWords, policyConfig]);
   const { issues: spelling } = useSpelling(text, ignored, checkWriting);
   const grammar = useMemo(() => (checkWriting ? grammarIssues(text) : []), [text, checkWriting]);
 
@@ -585,7 +598,7 @@ export default function MessageChecker() {
               </button>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto md:overflow-hidden">
-              <TemplateBrowser onUse={applyTemplate} currentText={text} useLabel="Use in checker" />
+              <TemplateBrowser templates={templates} categories={categories} onUse={applyTemplate} currentText={text} useLabel="Use in checker" />
             </div>
           </div>
         </div>

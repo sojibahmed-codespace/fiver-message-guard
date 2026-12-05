@@ -54,8 +54,53 @@ function customRule(words: string[]): Rule | null {
   };
 }
 
-export function analyzeMessage(text: string, customWords: string[] = []): AnalysisResult {
-  const rules = [...RULES];
+/** Rules managed from the admin panel. */
+export interface PolicyConfig {
+  customRules?: CustomRuleInput[];
+  disabledRuleIds?: string[];
+}
+
+export interface CustomRuleInput {
+  id: number | string;
+  label: string;
+  phrases: string[];
+  severity: Severity;
+  category: Category;
+  reason: string;
+  suggestion: string;
+}
+
+function phraseRegex(phrases: string[]): RegExp | null {
+  const clean = phrases.map((p) => p.trim()).filter(Boolean);
+  if (!clean.length) return null;
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return new RegExp(`(?<![\\w])(?:${clean.map(esc).join("|")})(?![\\w])`, "gi");
+}
+
+export function toRule(c: CustomRuleInput): Rule | null {
+  const re = phraseRegex(c.phrases);
+  if (!re) return null;
+  return {
+    id: `custom-${c.id}`,
+    category: c.category,
+    severity: c.severity,
+    label: c.label,
+    patterns: [re],
+    reason: c.reason || CATEGORY_INFO[c.category]?.description || "Added by the site admin.",
+    suggestion: c.suggestion || "Rephrase this part of the message.",
+  };
+}
+
+export function activeRules(config: PolicyConfig = {}): Rule[] {
+  const disabled = new Set(config.disabledRuleIds ?? []);
+  return [
+    ...RULES.filter((r) => !disabled.has(r.id)),
+    ...(config.customRules ?? []).map(toRule).filter((r): r is Rule => r !== null),
+  ];
+}
+
+export function analyzeMessage(text: string, customWords: string[] = [], config: PolicyConfig = {}): AnalysisResult {
+  const rules = activeRules(config);
   const custom = customRule(customWords);
   if (custom) rules.push(custom);
 

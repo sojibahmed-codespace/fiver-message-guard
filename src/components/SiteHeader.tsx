@@ -1,20 +1,20 @@
 import Image from "next/image";
 import Link from "next/link";
 
-export default function SiteHeader() {
+export default function SiteHeader({ siteName = "Fiverr Message Guard" }: { siteName?: string }) {
   return (
     <header className="border-b border-black/10 bg-white/80 backdrop-blur dark:border-white/10 dark:bg-neutral-950/80">
       <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
-        <Link href="/" aria-label="Fiverr Message Guard home" className="flex items-center gap-2 font-semibold">
+        <Link href="/" aria-label={`${siteName} home`} className="flex items-center gap-2 font-semibold">
           <Image
             src="/Fiverr%20Message%20Guard.png"
-            alt="Fiverr Message Guard logo"
+            alt=""
             width={32}
             height={32}
             priority
             className="h-8 w-8 rounded-lg object-contain"
           />
-          <span className="hidden sm:inline">Fiverr Message Guard</span>
+          <span className="hidden sm:inline">{siteName}</span>
         </Link>
         <nav className="flex gap-4 text-sm text-neutral-600 dark:text-neutral-400">
           <Link href="/" className="hover:text-neutral-900 dark:hover:text-white">Checker</Link>

@@ -19,7 +19,31 @@ Brand names are also matched when obfuscated (`p a y p a l`, `p@ypal`, `what's a
 
 ## Message templates
 
-17 ready-made, policy-safe messages for every stage of an order (first contact, in progress, delivery, revisions, feedback, difficult situations). Open them from the **Templates** button in the checker or the `/templates` page. Fill in the blanks (your name is remembered), then use or copy the message. You can also save your own messages under **My templates**. Edit or add templates in `src/lib/templates.ts`.
+30 ready-made, policy-safe messages for every stage of an order. Open them from the **Templates** button in the checker or the `/templates` page. Fill in the blanks (your name is remembered), then use or copy the message. Visitors can also save their own messages under **My templates**. Manage the shared templates in the admin panel.
+
+## Admin panel
+
+Go to `/admin`. On the first visit you create the admin account at `/admin/setup` (this page locks itself once an admin exists). From the panel you can:
+
+- add, edit, hide and delete templates (with a live policy check while you write)
+- add, rename, reorder and delete template categories
+- add your own blocked phrases and turn built-in policy rules on or off
+- add words the spell checker should never flag
+- change the site name and homepage text
+- change your password and add or remove other admins
+
+### Database
+
+- **Local:** nothing to set up. Data is stored in `.data/` (embedded Postgres, git-ignored).
+- **Production (Vercel etc.):** create a free Postgres database (for example Neon or Supabase) and set these environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `DATABASE_URL` | your Postgres connection string |
+| `AUTH_SECRET` | a long random string: `openssl rand -base64 32` |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | optional, creates the first admin automatically |
+
+Tables are created and filled with the default templates on first start. See `.env.example`.
 
 ## Run it
 
@@ -42,6 +66,6 @@ You can also send `{ "message": "...", "split": true }` to split a pasted conver
 
 ## Customize
 
-All rules live in `src/lib/rules.ts`. Add patterns, change severity, or add new categories there. The scoring and highlighting logic is in `src/lib/analyzer.ts`.
+Built-in rules live in `src/lib/rules.ts` (custom rules are added in the admin panel). Add patterns, change severity, or add new categories there. The scoring and highlighting logic is in `src/lib/analyzer.ts`.
 
 > This is a heuristic checker and is not affiliated with Fiverr. It cannot guarantee how Fiverr will treat a message.

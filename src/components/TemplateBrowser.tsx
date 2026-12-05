@@ -2,14 +2,13 @@
 
 import { useEffect, useMemo, useState } from "react";
 import {
-  TEMPLATES,
-  TEMPLATE_CATEGORIES,
+  MINE_CATEGORY,
   VARIABLES,
   fillTemplate,
   templateVariables,
   variableLabel,
   type Template,
-  type TemplateCategory,
+  type TemplateCategoryInfo,
 } from "@/lib/templates";
 
 const VALUES_KEY = "fmg-template-values";
@@ -18,6 +17,8 @@ const MINE_KEY = "fmg-my-templates";
 type Mine = { id: string; title: string; body: string };
 
 interface Props {
+  templates: Template[];
+  categories: TemplateCategoryInfo[];
   /** Called with the filled-in text when the user picks "Use". */
   onUse: (text: string) => void;
   useLabel?: string;
@@ -27,8 +28,8 @@ interface Props {
   variant?: "modal" | "page";
 }
 
-export default function TemplateBrowser({ onUse, useLabel = "Use template", currentText = "", variant = "modal" }: Props) {
-  const [category, setCategory] = useState<TemplateCategory | "all">("all");
+export default function TemplateBrowser({ templates, categories, onUse, useLabel = "Use template", currentText = "", variant = "modal" }: Props) {
+  const [category, setCategory] = useState<string>("all");
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -38,7 +39,10 @@ export default function TemplateBrowser({ onUse, useLabel = "Use template", curr
 
   useEffect(() => {
     try {
-      setValues(JSON.parse(localStorage.getItem(VALUES_KEY) ?? "{}"));
+      const defaults = Object.fromEntries(
+        Object.entries(VARIABLES).filter(([, v]) => v.default).map(([k, v]) => [k, v.default!]),
+      );
+      setValues({ ...defaults, ...JSON.parse(localStorage.getItem(VALUES_KEY) ?? "{}") });
       setMine(JSON.parse(localStorage.getItem(MINE_KEY) ?? "[]"));
     } catch {}
   }, []);
@@ -51,11 +55,12 @@ export default function TemplateBrowser({ onUse, useLabel = "Use template", curr
 
   const all: Template[] = useMemo(
     () => [
-      ...TEMPLATES,
+      ...templates,
       ...mine.map((m) => ({ id: m.id, category: "mine" as const, title: m.title, description: "Saved by you", body: m.body })),
     ],
-    [mine],
+    [templates, mine],
   );
+  const allCategories = useMemo(() => [...categories, MINE_CATEGORY], [categories]);
 
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -92,7 +97,7 @@ export default function TemplateBrowser({ onUse, useLabel = "Use template", curr
         <CategoryButton on={category === "all"} onClick={() => setCategory("all")} count={all.length}>
           All templates
         </CategoryButton>
-        {TEMPLATE_CATEGORIES.map((c) => (
+        {allCategories.map((c) => (
           <CategoryButton
             key={c.id}
             on={category === c.id}

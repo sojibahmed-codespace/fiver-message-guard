@@ -1,0 +1,58 @@
+import Link from "next/link";
+import { count, eq } from "drizzle-orm";
+import { getDb, schema } from "@/db";
+import { PageHeader, buttonCls, cardCls } from "@/components/admin/styles";
+import { getDisabledRuleIds } from "@/lib/data";
+import { RULES } from "@/lib/rules";
+
+export default async function Dashboard() {
+  const db = await getDb();
+  const [[t], [p], [c], [r], [d], disabled] = await Promise.all([
+    db.select({ n: count() }).from(schema.templates),
+    db.select({ n: count() }).from(schema.templates).where(eq(schema.templates.published, true)),
+    db.select({ n: count() }).from(schema.categories),
+    db.select({ n: count() }).from(schema.customRules),
+    db.select({ n: count() }).from(schema.dictionaryWords),
+    getDisabledRuleIds(),
+  ]);
+
+  const stats = [
+    { label: "Templates", value: t.n, sub: `${p.n} published`, href: "/admin/templates" },
+    { label: "Categories", value: c.n, sub: "Template groups", href: "/admin/categories" },
+    { label: "Policy rules", value: RULES.length - disabled.length + r.n, sub: `${r.n} custom · ${disabled.length} turned off`, href: "/admin/rules" },
+    { label: "Dictionary words", value: d.n, sub: "Never marked misspelled", href: "/admin/dictionary" },
+  ];
+
+  return (
+    <>
+      <PageHeader
+        title="Dashboard"
+        description="Everything on the public site is managed here."
+        actions={
+          <Link href="/admin/templates/new" className={buttonCls("primary")}>
+            + New template
+          </Link>
+        }
+      />
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {stats.map((s) => (
+          <Link key={s.label} href={s.href} className={`${cardCls} p-5 transition hover:border-emerald-300 dark:hover:border-emerald-500/40`}>
+            <p className="text-sm text-neutral-500">{s.label}</p>
+            <p className="mt-1 text-3xl font-semibold tabular-nums">{s.value}</p>
+            <p className="mt-1 text-xs text-neutral-500">{s.sub}</p>
+          </Link>
+        ))}
+      </div>
+
+      <div className={`${cardCls} mt-6 p-5`}>
+        <h2 className="font-semibold">Quick actions</h2>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Link href="/admin/templates/new" className={buttonCls("secondary")}>Add a template</Link>
+          <Link href="/admin/rules/new" className={buttonCls("secondary")}>Add a blocked phrase</Link>
+          <Link href="/admin/dictionary" className={buttonCls("secondary")}>Add dictionary words</Link>
+          <Link href="/admin/settings" className={buttonCls("secondary")}>Edit homepage text</Link>
+        </div>
+      </div>
+    </>
+  );
+}

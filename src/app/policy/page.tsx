@@ -1,5 +1,9 @@
 import SiteHeader from "@/components/SiteHeader";
-import { CATEGORY_INFO, RULES, patternKeywords, type Category } from "@/lib/rules";
+import { activeRules } from "@/lib/analyzer";
+import { getPolicyConfig, getSettings } from "@/lib/data";
+import { CATEGORY_INFO, patternKeywords, type Category } from "@/lib/rules";
+
+export const dynamic = "force-dynamic";
 
 export const metadata = { title: "Policy rules · Fiverr Message Guard" };
 
@@ -9,11 +13,14 @@ const SEV: Record<string, string> = {
   low: "bg-sky-100 text-sky-800 dark:bg-sky-500/15 dark:text-sky-300",
 };
 
-export default function PolicyPage() {
-  const categories = Object.keys(CATEGORY_INFO) as Category[];
+export default async function PolicyPage() {
+  const [policy, settings] = await Promise.all([getPolicyConfig(), getSettings()]);
+  const RULES = activeRules(policy);
+  const customPhrases = new Map((policy.customRules ?? []).map((c) => [`custom-${c.id}`, c.phrases]));
+  const categories = (Object.keys(CATEGORY_INFO) as Category[]).filter((c) => RULES.some((r) => r.category === c));
   return (
     <>
-      <SiteHeader />
+      <SiteHeader siteName={settings.siteName} />
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
         <h1 className="text-3xl font-bold tracking-tight">Fiverr policy rules</h1>
         <p className="mt-3 text-neutral-600 dark:text-neutral-400">
@@ -29,7 +36,7 @@ export default function PolicyPage() {
               <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{CATEGORY_INFO[cat].description}</p>
               <div className="mt-3 flex flex-col gap-3">
                 {RULES.filter((r) => r.category === cat).map((r) => {
-                  const kws = r.patterns.flatMap(patternKeywords);
+                  const kws = customPhrases.get(r.id) ?? r.patterns.flatMap(patternKeywords);
                   return (
                     <div key={r.id} className="rounded-xl border border-black/10 bg-white p-4 dark:border-white/10 dark:bg-neutral-900">
                       <div className="flex items-center gap-2">

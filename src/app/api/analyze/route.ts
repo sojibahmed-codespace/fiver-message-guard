@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { analyzeMessage, splitMessages } from "@/lib/analyzer";
+import { getPolicyConfig } from "@/lib/data";
 
 /**
  * POST /api/analyze
@@ -22,8 +23,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Provide `message` (string) or `messages` (string[])" }, { status: 400 });
   }
 
+  const policy = await getPolicyConfig();
   const results = list.map((message) => {
-    const r = analyzeMessage(message, custom);
+    const r = analyzeMessage(message, custom, policy);
     return { message, verdict: r.verdict, score: r.score, counts: r.counts, findings: r.findings };
   });
 
