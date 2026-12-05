@@ -1,22 +1,38 @@
 import "server-only";
 import { count, sql } from "drizzle-orm";
-import { drizzle as drizzlePg, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import { drizzle as drizzlePg, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as schema from "./schema";
 import { SEED_CATEGORIES, SEED_TEMPLATES } from "@/lib/templates";
 
-export type DB = PostgresJsDatabase<typeof schema>;
+export type DB = NodePgDatabase<typeof schema>;
 export { schema };
 
 /**
- * Production: set DATABASE_URL to any Postgres database.
+ * Production: set DATABASE_URL to any Postgres database (for Supabase, the
+ * "Transaction pooler" connection string).
  * Development: without DATABASE_URL a local PGlite database in ./.data is used.
+ *
+ * Uses node-postgres rather than postgres.js on purpose: postgres.js pipelines
+ * queries when all its connections are busy, and Supabase's transaction pooler
+ * stalls on pipelined queries, hanging the page. node-postgres queues them instead.
  */
 async function connect(): Promise<DB> {
   const url = process.env.DATABASE_URL;
   if (url) {
-    const postgres = (await import("postgres")).default;
-    const client = postgres(url, { prepare: false, max: 5 });
-    return drizzlePg(client, { schema });
+    const { Pool } = (await import("pg")).default;
+    const host = new URL(url).hostname;
+    const pool = new Pool({
+      connectionString: url,
+      max: 5,
+      idleTimeoutMillis: 20_000,
+      connectionTimeoutMillis: 15_000,
+      maxLifetimeSeconds: 600,
+      // Supabase requires TLS; its certificate is signed by Supabase's own CA.
+      ssl: host.endsWith(".supabase.com") || host.endsWith(".supabase.co") ? { rejectUnauthorized: false } : undefined,
+    });
+    // An idle connection dropped by the server must not crash the process.
+    pool.on("error", (err) => console.error("Postgres pool error:", err.message));
+    return drizzlePg(pool, { schema });
   }
   if (process.env.VERCEL) {
     throw new Error("DATABASE_URL is not set. Add a Postgres connection string in your hosting settings.");
