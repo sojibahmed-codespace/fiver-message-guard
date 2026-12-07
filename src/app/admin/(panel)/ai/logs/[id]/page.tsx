@@ -64,7 +64,7 @@ export default async function AiLogEntry({ params }: { params: Promise<{ id: str
   if (ctx.retried === true) details.push(["Retried", "Yes, the first answer still had issues"]);
   if (typeof ctx.model === "string") details.push(["Model", <span key="m" className="font-mono text-xs">{ctx.model}</span>]);
 
-  const inputTitle = { fix: "Original message", reply: "Buyer's message", template: "Description", example: "Message" }[log.kind];
+  const inputTitle = { polish: "Original message", reply: "Buyer's message", template: "Description", example: "Message" }[log.kind];
 
   return (
     <>

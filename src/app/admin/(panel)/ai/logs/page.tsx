@@ -30,7 +30,7 @@ export default async function AiLogAdmin({ searchParams }: { searchParams: Promi
       <FilterBar basePath={BASE} filters={filters} fields={["kind", "status", "rating"]} search />
       <LogList
         rows={rows}
-        emptyText={filtered ? "Nothing matches these filters." : "No AI requests yet. They show up here when someone uses “Fix with AI” or the reply assistant."}
+        emptyText={filtered ? "Nothing matches these filters." : "No AI requests yet. They show up here when someone uses “Polish with AI” or the reply assistant."}
       />
       <Pagination basePath={BASE} filters={filters} pages={pages} total={total} noun="entry" plural="entries" />
     </>

@@ -32,7 +32,7 @@ export interface CheckedOptions<T extends AiText = AiText> {
   customWords?: string[];
   temperature?: number;
   maxOutputTokens?: number;
-  /** Shown in server logs, e.g. "fix". */
+  /** Shown in server logs, e.g. "polish". */
   label: string;
   /** Reads the model's answer. Defaults to parseAiOutput ({ text, notes }). */
   parse?: (raw: string) => T;
@@ -64,7 +64,7 @@ export async function generateChecked<T extends AiText = AiText>(prompt: Prompt,
       const second = await attempt(buildRetryPrompt(prompt, best.text, best.serious), Math.min(AI_TIMEOUT_MS, timeLeft));
       if (second.serious.length <= best.serious.length) best = second;
     } catch (err) {
-      // Keep the first answer; the user still sees what is left to fix.
+      // Keep the first answer; the user still sees which problems are left.
       logAiError(opts.label, err);
     }
   }
@@ -120,7 +120,31 @@ export function parseAiOutput(raw: string): AiText {
   return { text: normalize(cleaned), notes: "" };
 }
 
-export const normalize = (text: string) => text.replace(/\r\n?/g, "\n").trim().slice(0, 8000);
+/**
+ * The Fiverr inbox shows plain text, so remove markdown and em dashes the model may still
+ * write (the prompts already ask for plain text; this is the safety net). Links stay as they are.
+ */
+export function toPlainText(text: string): string {
+  return (
+    text
+      // [label](https://...) → the link (or "label: link" when the label says something else)
+      .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label: string, url: string) =>
+        label.trim() === url || label.trim() === url.replace(/^https?:\/\//, "") ? url : `${label}: ${url}`,
+      )
+      .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+      .replace(/(^|[^\w])__([^_\n]+)__(?=[^\w]|$)/g, "$1$2")
+      .replace(/`([^`\n]+)`/g, "$1")
+      .replace(/^#{1,6}\s+/gm, "")
+      // Em and en dashes: a range between numbers becomes "-", anything else a comma.
+      .replace(/(\d)\s*[–—]\s*(\d)/g, "$1-$2")
+      .replace(/\s*—\s*/g, ", ")
+      .replace(/\s+–\s+/g, ", ")
+      .replace(/,\s*([.!?,;:])/g, "$1")
+      .replace(/[ \t]{2,}/g, " ")
+  );
+}
+
+export const normalize = (text: string) => toPlainText(text.replace(/\r\n?/g, "\n")).trim().slice(0, 8000);
 
 /* ------------------------------------------------------------------ */
 /* Responses                                                           */

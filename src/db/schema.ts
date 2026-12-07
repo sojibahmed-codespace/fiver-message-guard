@@ -59,7 +59,7 @@ export const settings = pgTable("settings", {
 });
 
 /** "example" = a training example an admin added by hand (not an AI request). */
-export type AiKind = "fix" | "reply" | "template" | "example";
+export type AiKind = "polish" | "reply" | "template" | "example";
 export type AiLogStatus = "new" | "approved" | "rejected";
 /** Training label for the entry's input text: is the message safe or risky on Fiverr? */
 export type AiLabel = "safe" | "risky";
@@ -84,7 +84,7 @@ export const aiLogs = pgTable("ai_logs", {
   status: text("status").$type<AiLogStatus>().notNull().default("new"),
   /** Admin-edited version of the output; wins over output when used as an example. */
   corrected: text("corrected"),
-  /** "risky" for approved fix logs and risky manual examples; "safe" for safe manual examples. */
+  /** "risky" or "safe" for the entry's input: set when a polish log is approved (from our rules) and for manual examples. */
   label: text("label").$type<AiLabel>(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -154,7 +154,7 @@ export const SCHEMA_SQL = [
   `CREATE TABLE IF NOT EXISTS ai_logs (
     id serial PRIMARY KEY,
     user_id integer REFERENCES users(id) ON DELETE SET NULL,
-    kind text NOT NULL CHECK (kind IN ('fix', 'reply', 'template', 'example')),
+    kind text NOT NULL CHECK (kind IN ('polish', 'reply', 'template', 'example')),
     input text NOT NULL,
     context jsonb NOT NULL DEFAULT '{}'::jsonb,
     output text NOT NULL,
@@ -165,16 +165,18 @@ export const SCHEMA_SQL = [
     created_at timestamptz NOT NULL DEFAULT now()
   )`,
   `ALTER TABLE ai_logs ADD COLUMN IF NOT EXISTS label text CHECK (label IN ('safe', 'risky'))`,
-  // Databases created before manual examples existed only allow the three AI kinds. Widen that
-  // check once; it reads the constraint first, so normal startups don't lock the table.
+  // Older databases allow kind 'fix' ("Fix with AI", now "Polish with AI") and may lack
+  // 'example'. Update the check and rename the old rows once; it reads the constraint first,
+  // so normal startups don't lock the table.
   `DO $$ BEGIN
     IF EXISTS (
       SELECT 1 FROM pg_constraint
       WHERE conrelid = 'ai_logs'::regclass AND conname = 'ai_logs_kind_check'
-        AND pg_get_constraintdef(oid) NOT LIKE '%example%'
+        AND pg_get_constraintdef(oid) NOT LIKE '%polish%'
     ) THEN
       ALTER TABLE ai_logs DROP CONSTRAINT ai_logs_kind_check;
-      ALTER TABLE ai_logs ADD CONSTRAINT ai_logs_kind_check CHECK (kind IN ('fix', 'reply', 'template', 'example'));
+      UPDATE ai_logs SET kind = 'polish' WHERE kind = 'fix';
+      ALTER TABLE ai_logs ADD CONSTRAINT ai_logs_kind_check CHECK (kind IN ('polish', 'reply', 'template', 'example'));
     END IF;
   END $$`,
   `CREATE INDEX IF NOT EXISTS ai_logs_user_id_idx ON ai_logs (user_id)`,

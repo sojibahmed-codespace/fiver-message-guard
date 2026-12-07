@@ -8,7 +8,7 @@ import type { AiSettings } from "./config";
 
 export const LOGS_PER_PAGE = 25;
 
-export const LOG_KINDS = ["fix", "reply", "template", "example"] as const;
+export const LOG_KINDS = ["polish", "reply", "template", "example"] as const;
 export const LOG_STATUSES = ["new", "approved", "rejected"] as const;
 export const LOG_RATINGS = ["up", "down", "none"] as const;
 export const LOG_LABELS = ["safe", "risky"] as const;

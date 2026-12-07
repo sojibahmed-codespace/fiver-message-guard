@@ -38,7 +38,7 @@ export interface TrainingLine {
   text: string;
   label: AiLabel;
   category: string | null;
-  source: "fix" | "reply" | "example";
+  source: "polish" | "reply" | "example";
 }
 
 /** The category of the most serious finding, or null when our rules find nothing. */
@@ -52,7 +52,8 @@ const BATCH = 500;
 
 /**
  * Every training line, in batches (keyset pagination by id), without duplicate texts.
- *  - approved fix logs: the input as "risky" (category from our rules) and the final text as "safe"
+ *  - approved polish logs: the input with its label (set on approval from our rules; category
+ *    from our rules when risky) and the final text as "safe"
  *  - approved reply logs: the final text as "safe"
  *  - manual examples: the message with its own label and category, and its safe version as "safe"
  * No user ids or emails: only the message texts, with email addresses replaced.
@@ -83,7 +84,7 @@ export async function* trainingLines(policy: PolicyConfig): AsyncGenerator<Train
         category: sql<string | null>`${l.context}->>'category'`,
       })
       .from(l)
-      .where(and(eq(l.status, "approved"), sql`${l.kind} in ('fix', 'reply', 'example')`, gt(l.id, lastId)))
+      .where(and(eq(l.status, "approved"), sql`${l.kind} in ('polish', 'reply', 'example')`, gt(l.id, lastId)))
       .orderBy(l.id)
       .limit(BATCH);
     if (!rows.length) return;
@@ -93,9 +94,12 @@ export async function* trainingLines(policy: PolicyConfig): AsyncGenerator<Train
       const out: (TrainingLine | null)[] = [];
       const final = r.corrected ?? r.output;
       const finalOk = r.passedCheck || r.corrected !== null;
-      if (r.kind === "fix") {
-        out.push(once({ text: r.input, label: "risky", category: topCategory(r.input, policy), source: "fix" }));
-        if (finalOk) out.push(once({ text: final, label: "safe", category: null, source: "fix" }));
+      if (r.kind === "polish") {
+        // Entries approved before labels existed get theirs from our rules now.
+        const category = topCategory(r.input, policy);
+        const label = r.label ?? (category ? "risky" : "safe");
+        out.push(once({ text: r.input, label, category: label === "risky" ? category : null, source: "polish" }));
+        if (finalOk) out.push(once({ text: final, label: "safe", category: null, source: "polish" }));
       } else if (r.kind === "reply") {
         if (finalOk) out.push(once({ text: final, label: "safe", category: null, source: "reply" }));
       } else if (r.label) {
@@ -123,8 +127,10 @@ export async function getTrainingCounts(): Promise<TrainingCounts> {
   const [r] = await db
     .select({
       examples: sql<number>`count(*)`,
-      risky: sql<number>`count(*) filter (where ${l.kind} = 'fix' or (${l.kind} = 'example' and ${l.label} = 'risky'))`,
-      safe: sql<number>`count(*) filter (where (${l.kind} in ('fix', 'reply') and ${finalOk}) or (${l.kind} = 'example' and ${l.label} = 'safe'))
+      // Each approved polish log gives its input (with its label) plus the polished text (safe).
+      risky: sql<number>`count(*) filter (where ${l.kind} in ('polish', 'example') and ${l.label} = 'risky')`,
+      safe: sql<number>`count(*) filter (where ${l.kind} in ('polish', 'reply') and ${finalOk})
+        + count(*) filter (where ${l.kind} in ('polish', 'example') and ${l.label} = 'safe')
         + count(*) filter (where ${l.kind} = 'example' and ${l.label} = 'risky' and ${l.output} <> '')`,
     })
     .from(l)

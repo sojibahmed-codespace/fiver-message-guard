@@ -23,6 +23,7 @@ export type Category =
   | "review"
   | "account"
   | "prohibited"
+  | "promise"
   | "abuse"
   | "trigger";
 
@@ -66,6 +67,11 @@ export const CATEGORY_INFO: Record<Category, { title: string; description: strin
     title: "Prohibited services",
     description:
       "Services Fiverr does not allow: academic cheating, fake engagement, hacking, adult content, etc.",
+  },
+  promise: {
+    title: "Guarantees & misleading promises",
+    description:
+      "Promises like “100% satisfaction” or “guaranteed results” can mislead buyers and break Fiverr's rules. Describe what you deliver instead.",
   },
   abuse: {
     title: "Abusive language",
@@ -160,6 +166,17 @@ export const RULES: Rule[] = [
     suggestion: "Keep all payments within Fiverr orders, Custom Offers or tips.",
   },
   {
+    id: "payment-bank",
+    category: "payment",
+    severity: "medium",
+    label: "Bank details",
+    patterns: [
+      words("bank details", "bank detail", "bank info", "bank information", "bank name", "bank wire", "bank deposit", "bank payment", "my bank", "your bank", "by bank", "via bank", "through bank"),
+    ],
+    reason: "Mentions bank details or a bank payment, which looks like payment outside Fiverr.",
+    suggestion: "Talk about “the order” or “the offer” instead. All payments go through Fiverr.",
+  },
+  {
     id: "payment-direct",
     category: "payment",
     severity: "high",
@@ -249,6 +266,37 @@ export const RULES: Rule[] = [
     patterns: [words("google meet", "meet.google", "zoom link", "teams link", "microsoft teams", "anydesk", "teamviewer")],
     reason: "Meetings should use Fiverr's built-in call feature where possible.",
     suggestion: "Schedule a call using Fiverr's integrated Zoom call option.",
+  },
+  {
+    id: "offplatform-calls",
+    category: "offplatform",
+    severity: "medium",
+    label: "Call or social media contact",
+    patterns: [
+      // "Zoom" the app, not "zoom in", "zoom out", "zoom level"...
+      /\bzoom\b(?!\s*(?:-\s*)?(?:in|out|level|levels|effect|effects|animation|animations|ratio)\b)/gi,
+      /\ba\s+call\b(?!\s+to\s+action)/gi,
+      words(
+        "a quick call",
+        "quick call",
+        "video call",
+        "voice call",
+        "phone call",
+        "audio call",
+        "on a call",
+        "hop on a call",
+        "jump on a call",
+        "get on a call",
+        "schedule a call",
+        "call you",
+        "let's call",
+        "lets call",
+      ),
+      /\b(?:connect|follow|add|find|reach|chat|message|contact|dm)\b[^.!?\n]{0,25}\bsocial\s+media\b/gi,
+      words("my social media", "your social media"),
+    ],
+    reason: "Asks for a call or to connect on social media, which can move the conversation off Fiverr.",
+    suggestion: "Say “Let's discuss it here in the Fiverr inbox.” Say “social platforms” instead of “social media”.",
   },
   {
     id: "offplatform-phrases",
@@ -344,6 +392,48 @@ export const RULES: Rule[] = [
     reason: "Hacking, illegal, deceptive or adult services are not allowed on Fiverr.",
     suggestion: "Decline politely; such requests can be reported to Fiverr Trust & Safety.",
   },
+  {
+    id: "prohibited-content",
+    category: "prohibited",
+    severity: "medium",
+    label: "Restricted content word",
+    patterns: [
+      words(
+        "adult",
+        "obscene",
+        "pornographic",
+        "violent",
+        "illegal",
+        "fraudulent",
+        "deceptive",
+        "fake celebrity",
+        "fake celebrities",
+        "regulated goods",
+        "academic work",
+        "academic works",
+        "copyright infringement",
+        "trademark infringement",
+      ),
+    ],
+    reason: "Words about prohibited content or services. Fiverr's filter flags them, even when you only mention them.",
+    suggestion: "Leave the word out or describe the work in neutral terms. Decline requests for prohibited work.",
+  },
+
+  // ---------------- Guarantees ----------------
+  {
+    id: "promise-guarantee",
+    category: "promise",
+    severity: "medium",
+    label: "Guarantee or misleading promise",
+    patterns: [
+      /\b100\s*%\s*(?:satisfaction|satisfied|guarantee|guaranteed)\b/gi,
+      /\bguarantee(?:d|s)?\s+(?:you\s+)?(?:results?|success|sales|traffic|rankings?|first\s+page|top\s+(?:rank|ranking|position)|#?1\b)/gi,
+      /\bguaranteed\s+to\s+(?:make\s+you\s+)?go\s+viral\b/gi,
+      words("best work guaranteed", "results guaranteed", "satisfaction guaranteed", "money-back guarantee", "money back guarantee"),
+    ],
+    reason: "Guarantees and absolute promises can mislead buyers and break Fiverr's rules.",
+    suggestion: "Describe what you'll deliver and how you work, e.g. “I'll make sure you're happy with the result.”",
+  },
 
   // ---------------- Abuse ----------------
   {
@@ -388,12 +478,46 @@ export const RULES: Rule[] = [
     severity: "low",
     label: "Commonly auto-flagged word",
     patterns: [
-      words("pay", "paid", "payment", "payments", "money", "cash", "email", "e-mail", "mail", "contact", "phone", "number", "review", "reviews", "rating", "ratings", "feedback", "outside", "directly", "fee", "fees", "commission", "account", "transfer", "deposit", "advance", "upfront"),
+      words("pay", "paid", "payment", "payments", "money", "cash", "email", "e-mail", "mail", "contact", "phone", "number", "review", "reviews", "rating", "ratings", "feedback", "outside", "directly", "fee", "fees", "commission", "account", "transfer", "deposit", "advance", "upfront", "price", "prices", "spam"),
     ],
     reason: "Fiverr's inbox filter often flags these words for manual review, especially in first messages.",
     suggestion: "Usually fine in context. Prefer Fiverr terms: “order”, “Custom Offer”, “milestone”, “budget”, “message here”.",
   },
 ];
+
+/**
+ * The owner's natural alternatives for flagged words (docs/ai/restricted-words.md).
+ * Keys are lowercase words or phrases; `naturalAlternative()` looks a match up here.
+ */
+export const NATURAL_ALTERNATIVES: Record<string, string> = {
+  feedback: "thoughts, suggestions, input",
+  review: "take a look, check",
+  reviews: "take a look, check",
+  contact: "send me a message here",
+  "contact me": "send me a message here",
+  call: "let's discuss it here in the Fiverr inbox",
+  "call me": "let's discuss it here in the Fiverr inbox",
+  email: "message here",
+  "e-mail": "message here",
+  payment: "order, the offer, the fee (only when needed)",
+  payments: "order, the offer, the fee (only when needed)",
+  pay: "order, the offer, the fee (only when needed)",
+  paid: "order, the offer, the fee (only when needed)",
+  price: "order, the offer, the fee (only when needed)",
+  prices: "order, the offer, the fee (only when needed)",
+  money: "budget, amount",
+  outside: "elsewhere (or rewrite the sentence)",
+  "social media": "social platforms",
+};
+
+/** The owner's natural alternative for a flagged match, if there is one. */
+export function naturalAlternative(match: string): string | undefined {
+  const key = match.toLowerCase().replace(/\s+/g, " ").trim();
+  if (NATURAL_ALTERNATIVES[key]) return NATURAL_ALTERNATIVES[key];
+  if (/\bcall\b/.test(key)) return NATURAL_ALTERNATIVES.call;
+  if (/\bsocial media\b/.test(key)) return NATURAL_ALTERNATIVES["social media"];
+  return undefined;
+}
 
 export const SEVERITY_WEIGHT: Record<Severity, number> = { high: 40, medium: 15, low: 3 };
 export const SEVERITY_RANK: Record<Severity, number> = { high: 3, medium: 2, low: 1 };

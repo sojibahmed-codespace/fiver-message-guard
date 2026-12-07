@@ -133,8 +133,10 @@ export async function reviewLog(_: FormState, fd: FormData): Promise<FormState> 
     return { ok: "Rejected. It won't be used as an example or for training." };
   }
 
-  // An approved fix log means its input was a risky message: that is its training label.
-  const label = log.kind === "fix" ? ("risky" as const) : log.label;
+  // A polish log's input is often just rough English. Its training label comes from our rules:
+  // risky when they find high or medium issues in it, otherwise safe.
+  const label =
+    log.kind === "polish" ? (serious(log.input, await getPolicyConfig()).length ? ("risky" as const) : ("safe" as const)) : log.label;
 
   if (decision === "approve") {
     if (log.kind !== "example" && !log.passedCheck && log.corrected === null) {

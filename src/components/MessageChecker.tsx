@@ -79,8 +79,8 @@ type Item = {
 
 type Filter = Tone | "all";
 
-/** A "Fix with AI" answer from /api/ai/fix. */
-type AiFix = {
+/** A "Polish with AI" answer from /api/ai/polish. */
+type AiPolish = {
   id: number;
   /** The message that was sent to the AI. */
   original: string;
@@ -123,7 +123,7 @@ export default function MessageChecker({
   const [selected, setSelected] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
-  const [aiFix, setAiFix] = useState<AiFix | null>(null);
+  const [aiPolish, setAiPolish] = useState<AiPolish | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
@@ -305,9 +305,10 @@ export default function MessageChecker({
   }
 
   /* ---------- AI ---------- */
-  const showAi = aiAvailable && !conversation && policyCount > 0;
+  // Polish works on any message, with or without policy issues.
+  const showAi = aiAvailable && !conversation && text.trim().length > 0;
 
-  async function requestAiFix(message: string) {
+  async function requestAiPolish(message: string) {
     if (aiLoading) return;
     if (message.trim().length > AI_MAX_MESSAGE) {
       setAiError(`Your message is too long for AI. The limit is ${AI_MAX_MESSAGE.toLocaleString("en-US")} characters.`);
@@ -316,7 +317,7 @@ export default function MessageChecker({
     setAiLoading(true);
     setAiError(null);
     try {
-      const res = await fetch("/api/ai/fix", {
+      const res = await fetch("/api/ai/polish", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ message, customWords: customWords.filter((w) => w.length <= 60).slice(0, 100) }),
@@ -330,10 +331,10 @@ export default function MessageChecker({
               ? data.error
               : "AI is busy right now. Please try again later.",
         );
-        if (data?.code === "limit") setAiFix((f) => (f ? { ...f, remaining: 0 } : f));
+        if (data?.code === "limit") setAiPolish((f) => (f ? { ...f, remaining: 0 } : f));
         return;
       }
-      setAiFix({
+      setAiPolish({
         id: data.id,
         original: message.trim(),
         text: data.text,
@@ -348,38 +349,38 @@ export default function MessageChecker({
     }
   }
 
-  function acceptAiFix() {
-    if (!aiFix) return;
+  function acceptAiPolish() {
+    if (!aiPolish) return;
     if (
-      text.trim() !== aiFix.original &&
+      text.trim() !== aiPolish.original &&
       !window.confirm("Your message changed after this suggestion was written. Replace it with the suggestion?")
     )
       return;
-    pendingSelection.current = [aiFix.text.length, aiFix.text.length];
+    pendingSelection.current = [aiPolish.text.length, aiPolish.text.length];
     setSelected(null);
-    setText(aiFix.text);
-    setAiFix(null);
+    setText(aiPolish.text);
+    setAiPolish(null);
     setAiError(null);
   }
 
-  function dismissAiFix() {
-    setAiFix(null);
+  function dismissAiPolish() {
+    setAiPolish(null);
     setAiError(null);
   }
 
-  async function rateAiFix(rating: 1 | -1) {
-    if (!aiFix) return;
-    const { id, rating: before } = aiFix;
-    const set = (r: AiFix["rating"]) => setAiFix((f) => (f && f.id === id ? { ...f, rating: r } : f));
+  async function rateAiPolish(rating: 1 | -1) {
+    if (!aiPolish) return;
+    const { id, rating: before } = aiPolish;
+    const set = (r: AiPolish["rating"]) => setAiPolish((f) => (f && f.id === id ? { ...f, rating: r } : f));
     set(rating);
     if (!(await rateAiAnswer(id, rating))) set(before);
   }
 
   // Bring a new suggestion into view (on phones the button is below the editor).
-  const aiFixId = aiFix?.id ?? null;
+  const aiPolishId = aiPolish?.id ?? null;
   useEffect(() => {
-    if (aiFixId !== null) aiPanelRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [aiFixId]);
+    if (aiPolishId !== null) aiPanelRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [aiPolishId]);
 
   const updateCursor = () => {
     const ta = taRef.current;
@@ -477,7 +478,7 @@ export default function MessageChecker({
                 setText(e.target.value);
                 setSelected(null);
                 setCursor(e.target.selectionStart);
-                if (!aiFix) setAiError(null);
+                if (!aiPolish) setAiError(null);
               }}
               onSelect={updateCursor}
               onClick={updateCursor}
@@ -509,18 +510,18 @@ export default function MessageChecker({
           </div>
         </div>
 
-        {aiFix && (
-          <AiFixPanel
+        {aiPolish && (
+          <AiPolishPanel
             panelRef={aiPanelRef}
-            fix={aiFix}
+            polish={aiPolish}
             error={aiError}
             loading={aiLoading}
             customWords={customWords}
             policyConfig={policyConfig}
-            onAccept={acceptAiFix}
-            onRetry={() => requestAiFix(aiFix.original)}
-            onDismiss={dismissAiFix}
-            onRate={rateAiFix}
+            onAccept={acceptAiPolish}
+            onRetry={() => requestAiPolish(aiPolish.original)}
+            onDismiss={dismissAiPolish}
+            onRate={rateAiPolish}
           />
         )}
 
@@ -640,21 +641,21 @@ export default function MessageChecker({
                 {showAi &&
                   (signedIn ? (
                     <button
-                      onClick={() => requestAiFix(text)}
+                      onClick={() => requestAiPolish(text)}
                       disabled={aiLoading}
                       aria-busy={aiLoading}
-                      title="Rewrites your message so it follows Fiverr's rules. Sends your message to an AI service."
+                      title="Rewrites your message in clear, natural English that follows Fiverr's rules. Sends your message to an AI service."
                       className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1 text-xs font-medium text-white shadow-sm hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-75"
                     >
                       {aiLoading ? (
                         <>
                           <SpinnerIcon />
-                          Fixing…
+                          Polishing…
                         </>
                       ) : (
                         <>
                           <span aria-hidden>✨</span>
-                          Fix with AI
+                          Polish with AI
                         </>
                       )}
                     </button>
@@ -675,13 +676,13 @@ export default function MessageChecker({
                   ))}
               </div>
             )}
-            {showAi && signedIn && !aiFix && aiError && (
+            {showAi && signedIn && !aiPolish && aiError && (
               <p role="alert" className="mt-2 text-xs leading-5 text-red-600 dark:text-red-400">
                 {aiError}
               </p>
             )}
-            {showAi && signedIn && !aiFix && !aiError && (
-              <p className="mt-1.5 text-[11px] leading-4 text-neutral-500">Fix with AI sends your message to an AI service.</p>
+            {showAi && signedIn && !aiPolish && !aiError && (
+              <p className="mt-1.5 text-[11px] leading-4 text-neutral-500">Polish with AI sends your message to an AI service.</p>
             )}
           </div>
         </div>
@@ -918,9 +919,9 @@ function MarkedText({ text, customWords, policyConfig }: { text: string; customW
   );
 }
 
-function AiFixPanel({
+function AiPolishPanel({
   panelRef,
-  fix,
+  polish,
   error,
   loading,
   customWords,
@@ -931,7 +932,7 @@ function AiFixPanel({
   onRate,
 }: {
   panelRef: React.RefObject<HTMLDivElement | null>;
-  fix: AiFix;
+  polish: AiPolish;
   error: string | null;
   loading: boolean;
   customWords: string[];
@@ -955,7 +956,7 @@ function AiFixPanel({
         </p>
         <div className="flex items-center gap-3">
           <span className="text-xs text-neutral-500">
-            {fix.remaining === null ? "No daily limit (admin)" : `Uses left today: ${fix.remaining}`}
+            {polish.remaining === null ? "No daily limit (admin)" : `Uses left today: ${polish.remaining}`}
           </span>
           <button
             onClick={onDismiss}
@@ -971,25 +972,25 @@ function AiFixPanel({
         <div className="min-w-0">
           <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-neutral-500">Original</p>
           <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-neutral-50 px-3.5 py-3 text-sm leading-6 text-neutral-600 dark:bg-neutral-800/60 dark:text-neutral-400">
-            <MarkedText text={fix.original} customWords={customWords} policyConfig={policyConfig} />
+            <MarkedText text={polish.original} customWords={customWords} policyConfig={policyConfig} />
           </div>
         </div>
         <div className="min-w-0">
           <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-emerald-700 dark:text-emerald-400">Suggestion</p>
           <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-emerald-50/60 px-3.5 py-3 text-sm leading-6 text-neutral-900 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-500/5 dark:text-neutral-100 dark:ring-emerald-500/25">
-            <MarkedText text={fix.text} customWords={customWords} policyConfig={policyConfig} />
+            <MarkedText text={polish.text} customWords={customWords} policyConfig={policyConfig} />
           </div>
         </div>
       </div>
 
       <div className="flex flex-col gap-2 px-4 pb-4">
-        <PolicyStatus text={fix.text} customWords={customWords} policyConfig={policyConfig} />
-        {fix.notes && (
+        <PolicyStatus text={polish.text} customWords={customWords} policyConfig={policyConfig} />
+        {polish.notes && (
           <div className="flex gap-2 rounded-lg bg-neutral-50 px-3 py-2 text-[13px] leading-5 text-neutral-700 dark:bg-neutral-800/60 dark:text-neutral-300">
             <span className="mt-0.5 shrink-0 text-neutral-400">
               <BulbIcon />
             </span>
-            <span>{fix.notes}</span>
+            <span>{polish.notes}</span>
           </div>
         )}
         {error && (
@@ -1023,7 +1024,7 @@ function AiFixPanel({
           Dismiss
         </button>
         <div className="ml-auto">
-          <RatingButtons rating={fix.rating} onRate={onRate} />
+          <RatingButtons rating={polish.rating} onRate={onRate} />
         </div>
       </div>
 

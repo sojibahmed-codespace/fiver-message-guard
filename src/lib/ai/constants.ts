@@ -1,6 +1,6 @@
 /** Shared by the AI API routes and the browser (no secrets here). */
 
-/** Longest message "Fix with AI" and the reply assistant accept, in characters. */
+/** Longest message "Polish with AI" and the reply assistant accept, in characters. */
 export const AI_MAX_MESSAGE = 4000;
 
 /** Longest "Anything to include?" text for the reply assistant, in characters. */

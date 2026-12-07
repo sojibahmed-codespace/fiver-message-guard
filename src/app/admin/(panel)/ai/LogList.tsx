@@ -5,7 +5,7 @@ import type { LogFilters, LogRow } from "@/lib/ai/admin";
 /** Shared by the AI log and Examples pages (server components). */
 
 export const KIND_LABEL: Record<LogRow["kind"], string> = {
-  fix: "Fix",
+  polish: "Polish",
   reply: "Reply",
   template: "Template",
   example: "Manual example",
@@ -15,7 +15,7 @@ const pill = "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font
 
 export function KindBadge({ kind }: { kind: LogRow["kind"] }) {
   const cls = {
-    fix: "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300",
+    polish: "bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300",
     reply: "bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300",
     template: "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300",
     example: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300",
@@ -81,7 +81,7 @@ const OPTIONS: Record<FilterKey, { label: string; all: string; values: [string, 
     label: "Kind",
     all: "All kinds",
     values: [
-      ["fix", "Fix"],
+      ["polish", "Polish"],
       ["reply", "Reply"],
       ["template", "Template"],
       ["example", "Manual example"],

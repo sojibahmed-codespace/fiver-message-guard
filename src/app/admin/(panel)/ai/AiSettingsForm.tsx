@@ -39,7 +39,7 @@ export default function AiSettingsForm({ settings }: { settings: AiSettings }) {
         <span>
           <span className="block text-sm font-medium">AI features {enabled ? "on" : "off"}</span>
           <span className="block text-xs text-neutral-500">
-            When off, the “Fix with AI” button and the reply assistant are hidden on the site. Everything else keeps working.
+            When off, the “Polish with AI” button and the reply assistant are hidden on the site. Everything else keeps working.
           </span>
         </span>
       </label>

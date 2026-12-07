@@ -63,7 +63,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
           <section className={`${cardCls} mb-6 flex flex-wrap items-center justify-between gap-3 p-5`}>
             <div>
               <h2 className="font-semibold">AI uses left today</h2>
-              <p className="text-xs text-neutral-500">For “Fix with AI” and the reply assistant. Resets at midnight UTC.</p>
+              <p className="text-xs text-neutral-500">For “Polish with AI” and the reply assistant. Resets at midnight UTC.</p>
             </div>
             <p className="text-2xl font-semibold tabular-nums">
               {aiLeft === null ? (

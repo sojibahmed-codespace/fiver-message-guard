@@ -9,6 +9,7 @@ const ADVICE: Record<Category, [situation: string, advice: string]> = {
   review: ["The buyer mentions reviews or ratings", "Don't agree to any deal about reviews."],
   account: ["The buyer is asking for something against Fiverr's account rules", "Don't agree to this."],
   prohibited: ["The buyer is asking for a service Fiverr doesn't allow", "Politely say no to this part."],
+  promise: ["The buyer is asking for a guarantee", "Don't promise results; explain what you'll deliver instead."],
   abuse: ["The buyer's message is rude or abusive", "Stay calm and polite, and report it to Fiverr if it goes on."],
   trigger: ["The buyer used words Fiverr's filter flags", "Don't repeat them in your reply."],
 };

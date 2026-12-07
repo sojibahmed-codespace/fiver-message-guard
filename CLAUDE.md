@@ -34,10 +34,10 @@ There is no test framework. Verify changes by running the app (or a small script
 | `src/app/admin/actions.ts`, `src/app/admin/ai-actions.ts` | Admin server actions (each calls `requireAdmin()`, validates with zod, then `refreshSite()`). `ai-actions.ts` has the AI ones (settings, test connection, log review, examples, template draft); `action-utils.ts` has their shared helpers. |
 | `src/app/admin/(panel)/users/` | Admin: promote/demote and delete users |
 | `src/app/admin/(panel)/…` | Admin pages. Shared UI lives in `src/components/admin/` (`styles.tsx` is server-safe; `ui.tsx` is `"use client"`) |
-| `src/components/MessageChecker.tsx` | The main checker UI (client). Other pages hand it a message through `HANDOFF_KEY` (`src/lib/handoff.ts`). |
+| `src/components/MessageChecker.tsx` | The main checker UI (client), with the "Polish with AI" button and panel. Other pages hand it a message through `HANDOFF_KEY` (`src/lib/handoff.ts`). |
 | `src/app/api/analyze/route.ts` | Public JSON API for the analyzer |
-| `src/lib/ai/` | AI (server-only): `config.ts` (env + `ai` settings, `isAiAvailable()`), `provider.ts` (`generate()` for Gemini / OpenAI-compatible), `limits.ts` (daily limits via `ai_usage`), `prompts.ts` (prompt builders and their shared parts), `run.ts` (`generateChecked()`: generate → parse → re-check → retry once, plus the routes' error responses), `buyer-warning.ts` (seller warning for a risky buyer message), `admin.ts` (admin log queries, stats, daily log cleanup), `training.ts` (approved examples as few-shot and training data, the JSONL export lines). `constants.ts` is shared with the browser (limits, reply intents/tones/lengths). |
-| `src/app/api/ai/fix`, `src/app/api/ai/reply`, `src/app/api/ai/rate` | "Fix with AI" rewrite and reply assistant (sign-in required, re-checked with `analyzeMessage()`, logged to `ai_logs`), and 👍/👎 rating |
+| `src/lib/ai/` | AI (server-only): `config.ts` (env + `ai` settings, default style guide, `isAiAvailable()`), `provider.ts` (`generate()` for Gemini / OpenAI-compatible), `limits.ts` (daily limits via `ai_usage`), `prompts.ts` (prompt builders; the polish prompt is a copy of `docs/ai/system-prompt.md`), `examples.ts` (loads `data/ai/polish-examples.jsonl`, `pickExamples()` by word overlap), `run.ts` (`generateChecked()`: generate → parse → plain text → re-check → retry once, plus the routes' error responses), `buyer-warning.ts` (seller warning for a risky buyer message), `admin.ts` (admin log queries, stats, daily log cleanup), `training.ts` (approved examples as few-shot and training data, the JSONL export lines). `constants.ts` is shared with the browser (limits, reply intents/tones/lengths). |
+| `src/app/api/ai/polish`, `src/app/api/ai/reply`, `src/app/api/ai/rate` | "Polish with AI" and reply assistant (sign-in required, re-checked with `analyzeMessage()`, logged to `ai_logs`), and 👍/👎 rating |
 | `src/app/admin/(panel)/ai/` | Admin AI pages: settings (`/admin/ai`), log and review (`/admin/ai/logs`, `/admin/ai/logs/[id]`), examples (`/admin/ai/examples`), training file download (`/admin/ai/export`, a route handler) |
 | `src/app/reply/`, `src/components/ReplyAssistant.tsx` | Reply assistant page. `src/components/AiShared.tsx` has the UI it shares with the checker (rating buttons, policy status line). |
 
@@ -49,7 +49,8 @@ There is no test framework. Verify changes by running the app (or a small script
 - New DB tables: add both the Drizzle table and the matching `CREATE TABLE IF NOT EXISTS` in `SCHEMA_SQL`, **and add the table name to the `ENABLE ROW LEVEL SECURITY` list** at the end of `SCHEMA_SQL` (otherwise Supabase's public key could read it). Never drop or rename existing columns, because live data exists.
 - The checker runs fully in the browser. Anything that sends a user's message to a server or a third party (AI) must be an explicit user action and must say so in the UI.
 - UI style: clean, modern, professional. Match the existing components: neutral greys, emerald accents, rounded cards, `max-w-7xl` layout, mobile-friendly.
-- UI text: plain, short, friendly English. Templates and AI-written messages greet with "Hi there,".
+- UI text: plain, short, friendly English. Templates, AI replies and AI-drafted templates greet with "Hi there,". "Polish with AI" keeps the user's own greeting and never adds one.
+- AI output is plain text: no markdown, no em dashes. The AI instruction files are in `docs/ai/` and the examples in `data/ai/`.
 - Do not add a new dependency when a few lines of code will do; mention any new package in your summary.
 
 ## Done means

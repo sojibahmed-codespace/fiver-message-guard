@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { analyzeMessage, type PolicyConfig } from "@/lib/analyzer";
 
-/** UI shared by "Fix with AI" (checker) and the reply assistant. */
+/** UI shared by "Polish with AI" (checker) and the reply assistant. */
 
 /** Saves a 👍 / 👎 for an AI answer. Resolves to false when it wasn't saved. */
 export async function rateAiAnswer(id: number, rating: 1 | -1): Promise<boolean> {

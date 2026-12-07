@@ -50,7 +50,7 @@ function Submit({ decision, children, variant = "secondary", disabled }: { decis
 
 interface Props {
   id: number;
-  kind: "fix" | "reply" | "template" | "example";
+  kind: "polish" | "reply" | "template" | "example";
   status: "new" | "approved" | "rejected";
   /** The text to start editing from: the corrected text, or else the AI output. */
   text: string;

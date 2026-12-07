@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 /**
  * GET /admin/ai/export
  * Downloads the training file: one JSON object per line,
- * {"text", "label": "safe" | "risky", "category", "source": "fix" | "reply" | "example"}.
+ * {"text", "label": "safe" | "risky", "category", "source": "polish" | "reply" | "example"}.
  * Admins only. Contains message texts only: no user ids or emails.
  */
 export async function GET() {

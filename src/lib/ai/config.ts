@@ -69,11 +69,21 @@ export interface AiSettings {
   logRetentionDays: number;
 }
 
+/** From docs/ai/style-guide.md. Used until the admin saves their own (an empty saved value stays empty). */
+export const DEFAULT_STYLE_GUIDE = `Style:
+- Voice: professional, friendly, supportive, human. Like an experienced freelancer talking to a client.
+- Short and medium sentences. Active voice. Natural contractions.
+- Common phrases: "I hope you're doing well!", "As per your instructions, ...", "I've completed the requested updates.", "Please take a look when you have a chance.", "If anything is unclear, just send me a message.", "I'm always happy to help!", "Thank you!"
+- Project updates: say what's done, what the client should do next (if anything), where to find instructions, and how to ask for help.
+- Tutorials: numbered steps in simple words. Don't invent menu names or features.
+- Follow-ups: polite and patient. Never pressure the client or create false urgency.
+- Avoid: repeating yourself, exaggeration ("amazing", "perfect"), heavy formality ("Kindly be informed"), em dashes, markdown.`;
+
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   enabled: true,
   perUserDailyLimit: 20,
   siteDailyLimit: 500,
-  styleGuide: "",
+  styleGuide: DEFAULT_STYLE_GUIDE,
   maxExamples: 5,
   logRetentionDays: 30,
 };
