@@ -1,0 +1,55 @@
+# Fiverr Message Guard
+
+Next.js app that checks Fiverr messages for words and phrases that break Fiverr's rules, highlights them inline, and suggests safer wording. It also has policy-safe message templates, user accounts (Google sign-in) and an admin panel.
+
+## Current work
+We are adding AI features. The full plan, with a task checklist, is in **`docs/ai-plan.md`**. Read it before starting any AI work. When a task is finished, tick its box in that file.
+
+## Commands
+- `npm run dev`: dev server at http://localhost:3000 (sign in at `/login`, admin at `/admin`)
+- `npm run build`: production build. Must pass before you call a task done.
+- `npm run lint`: ESLint. Must be clean.
+- `npx tsc --noEmit`: type check. Must be clean.
+
+There is no test framework. Verify changes by running the app (or a small script) and checking the result.
+
+## Stack
+- Next.js 15 (App Router, server actions), React 19, TypeScript, Tailwind CSS v4
+- Drizzle ORM. Production DB is Supabase Postgres through node-postgres (`pg`, transaction pooler). Do not switch back to `postgres.js`: Supabase's pooler hangs on its pipelined queries. Without `DATABASE_URL`, embedded PGlite in `./.data/` (git-ignored) is used. No migration tool: tables are created by `SCHEMA_SQL` in `src/db/schema.ts` on startup.
+- Accounts: Google sign-in through Supabase Auth (`src/lib/supabase/`, `/auth/callback`), optional email + password. The app keeps its own session: JWT (jose) in the httpOnly cookie `fmg_admin`. The `users` table has `role` `admin` | `user`; the first account becomes admin.
+- Validation with zod; passwords with bcryptjs.
+
+## Map
+| Path | What it is |
+| --- | --- |
+| `src/lib/rules.ts` | Built-in policy rules (regex, severity high/medium/low, category, reason, suggestion) |
+| `src/lib/analyzer.ts` | `analyzeMessage(text, customWords, config)`: finds issues and computes the risk score. Also handles custom rules from the DB (`PolicyConfig`). |
+| `src/lib/writing.ts` | Grammar rules. Spelling runs in `src/workers/spell.worker.ts` (nspell, `public/dict`). |
+| `src/lib/templates.ts` | Seed templates and categories, `{{placeholder}}` variables, `fillTemplate` |
+| `src/lib/data.ts` | Server-only DB reads (settings, templates, policy config, dictionary). `getPublicData()` serves the public pages. |
+| `src/db/schema.ts`, `src/db/index.ts` | Tables + `SCHEMA_SQL`; `getDb()` connects, creates tables and seeds |
+| `src/lib/auth.ts` | `getCurrentUser()`, `requireUser()`, `requireAdmin()`, sessions, login throttling |
+| `src/lib/session-token.ts`, `src/middleware.ts` | Session JWT; redirects signed-out visitors of `/admin` and `/account` to `/login` |
+| `src/app/auth/actions.ts`, `src/app/login/`, `src/app/account/` | Sign-in (Google / password), sign-out, account page |
+| `src/app/admin/actions.ts` | All admin server actions (each calls `requireAdmin()` then `refreshSite()`) |
+| `src/app/admin/(panel)/users/` | Admin: promote/demote and delete users |
+| `src/app/admin/(panel)/…` | Admin pages. Shared UI lives in `src/components/admin/` (`styles.tsx` is server-safe; `ui.tsx` is `"use client"`) |
+| `src/components/MessageChecker.tsx` | The main checker UI (client) |
+| `src/app/api/analyze/route.ts` | Public JSON API for the analyzer |
+
+## Rules
+- Keep secrets server-side. API keys are read from env vars only in server code (`import "server-only"`), never sent to the browser or committed. `.env*` is git-ignored except `.env.example`; add every new env var there with a comment.
+- Every admin mutation must call `requireAdmin()` and validate input with zod.
+- Server components must not import helpers from `"use client"` files.
+- Public pages that read the DB use `export const dynamic = "force-dynamic"`.
+- New DB tables: add both the Drizzle table and the matching `CREATE TABLE IF NOT EXISTS` in `SCHEMA_SQL`, **and add the table name to the `ENABLE ROW LEVEL SECURITY` list** at the end of `SCHEMA_SQL` (otherwise Supabase's public key could read it). Never drop or rename existing columns, because live data exists.
+- The checker runs fully in the browser. Anything that sends a user's message to a server or a third party (AI) must be an explicit user action and must say so in the UI.
+- UI style: clean, modern, professional. Match the existing components: neutral greys, emerald accents, rounded cards, `max-w-7xl` layout, mobile-friendly.
+- UI text: plain, short, friendly English. Templates and AI-written messages greet with "Hi there,".
+- Do not add a new dependency when a few lines of code will do; mention any new package in your summary.
+
+## Done means
+1. `npx tsc --noEmit`, `npm run lint` and `npm run build` all pass.
+2. The feature was tried in the running app.
+3. The task is ticked in `docs/ai-plan.md`.
+4. A short summary of the changed files and how to test them.
