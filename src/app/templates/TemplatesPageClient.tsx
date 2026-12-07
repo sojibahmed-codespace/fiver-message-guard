@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import TemplateBrowser from "@/components/TemplateBrowser";
-import { HANDOFF_KEY } from "@/components/MessageChecker";
+import { HANDOFF_KEY } from "@/lib/handoff";
 import type { Template, TemplateCategoryInfo } from "@/lib/templates";
 
 export default function TemplatesPageClient({

@@ -34,10 +34,11 @@ There is no test framework. Verify changes by running the app (or a small script
 | `src/app/admin/actions.ts` | All admin server actions (each calls `requireAdmin()` then `refreshSite()`) |
 | `src/app/admin/(panel)/users/` | Admin: promote/demote and delete users |
 | `src/app/admin/(panel)/…` | Admin pages. Shared UI lives in `src/components/admin/` (`styles.tsx` is server-safe; `ui.tsx` is `"use client"`) |
-| `src/components/MessageChecker.tsx` | The main checker UI (client) |
+| `src/components/MessageChecker.tsx` | The main checker UI (client). Other pages hand it a message through `HANDOFF_KEY` (`src/lib/handoff.ts`). |
 | `src/app/api/analyze/route.ts` | Public JSON API for the analyzer |
-| `src/lib/ai/` | AI (server-only): `config.ts` (env + `ai` settings, `isAiAvailable()`), `provider.ts` (`generate()` for Gemini / OpenAI-compatible), `limits.ts` (daily limits via `ai_usage`), `prompts.ts` (prompt builders). `constants.ts` is shared with the browser. |
-| `src/app/api/ai/fix`, `src/app/api/ai/rate` | "Fix with AI" rewrite (sign-in required, re-checked with `analyzeMessage()`, logged to `ai_logs`) and 👍/👎 rating |
+| `src/lib/ai/` | AI (server-only): `config.ts` (env + `ai` settings, `isAiAvailable()`), `provider.ts` (`generate()` for Gemini / OpenAI-compatible), `limits.ts` (daily limits via `ai_usage`), `prompts.ts` (prompt builders and their shared parts), `run.ts` (`generateChecked()`: generate → parse → re-check → retry once, plus the routes' error responses), `buyer-warning.ts` (seller warning for a risky buyer message). `constants.ts` is shared with the browser (limits, reply intents/tones/lengths). |
+| `src/app/api/ai/fix`, `src/app/api/ai/reply`, `src/app/api/ai/rate` | "Fix with AI" rewrite and reply assistant (sign-in required, re-checked with `analyzeMessage()`, logged to `ai_logs`), and 👍/👎 rating |
+| `src/app/reply/`, `src/components/ReplyAssistant.tsx` | Reply assistant page. `src/components/AiShared.tsx` has the UI it shares with the checker (rating buttons, policy status line). |
 
 ## Rules
 - Keep secrets server-side. API keys are read from env vars only in server code (`import "server-only"`), never sent to the browser or committed. `.env*` is git-ignored except `.env.example`; add every new env var there with a comment.

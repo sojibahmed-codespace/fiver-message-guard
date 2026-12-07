@@ -7,10 +7,9 @@ import type { Template, TemplateCategoryInfo } from "@/lib/templates";
 import type { Severity } from "@/lib/rules";
 import { grammarIssues, useSpelling, type WritingIssue } from "@/lib/writing";
 import { AI_MAX_MESSAGE } from "@/lib/ai/constants";
+import { HANDOFF_KEY } from "@/lib/handoff";
 import TemplateBrowser from "@/components/TemplateBrowser";
-
-/** Key used by the /templates page to hand a message over to the checker. */
-export const HANDOFF_KEY = "fmg-handoff";
+import { PolicyStatus, RatingButtons, rateAiAnswer } from "@/components/AiShared";
 
 /* ------------------------------------------------------------------ */
 /* Styling tokens                                                      */
@@ -373,16 +372,7 @@ export default function MessageChecker({
     const { id, rating: before } = aiFix;
     const set = (r: AiFix["rating"]) => setAiFix((f) => (f && f.id === id ? { ...f, rating: r } : f));
     set(rating);
-    try {
-      const res = await fetch("/api/ai/rate", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id, rating }),
-      });
-      if (!res.ok) set(before);
-    } catch {
-      set(before);
-    }
+    if (!(await rateAiAnswer(id, rating))) set(before);
   }
 
   // Bring a new suggestion into view (on phones the button is below the editor).
@@ -951,10 +941,6 @@ function AiFixPanel({
   onDismiss: () => void;
   onRate: (rating: 1 | -1) => void;
 }) {
-  const { counts } = useMemo(() => analyzeMessage(fix.text, customWords, policyConfig), [fix.text, customWords, policyConfig]);
-  const serious = counts.high + counts.medium;
-  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-
   return (
     <div
       ref={panelRef}
@@ -997,19 +983,7 @@ function AiFixPanel({
       </div>
 
       <div className="flex flex-col gap-2 px-4 pb-4">
-        {serious > 0 ? (
-          <p className="flex items-center gap-2 text-[13px] font-medium text-amber-700 dark:text-amber-400">
-            <AlertIcon />
-            {plural(serious, "issue")} still left. Fix {serious === 1 ? "it" : "them"} before sending.
-          </p>
-        ) : (
-          <p className="flex items-center gap-2 text-[13px] font-medium text-emerald-700 dark:text-emerald-400">
-            <CheckIcon />
-            {counts.low > 0
-              ? `No high or medium risks. ${plural(counts.low, "low-risk word")} left, usually fine.`
-              : "Passes the policy check."}
-          </p>
-        )}
+        <PolicyStatus text={fix.text} customWords={customWords} policyConfig={policyConfig} />
         {fix.notes && (
           <div className="flex gap-2 rounded-lg bg-neutral-50 px-3 py-2 text-[13px] leading-5 text-neutral-700 dark:bg-neutral-800/60 dark:text-neutral-300">
             <span className="mt-0.5 shrink-0 text-neutral-400">
@@ -1048,27 +1022,8 @@ function AiFixPanel({
         >
           Dismiss
         </button>
-        <div className="ml-auto flex items-center gap-1">
-          <span className="mr-1 text-xs text-neutral-500">{fix.rating ? "Thanks!" : "Helpful?"}</span>
-          {([
-            [1, "👍", "Good suggestion"],
-            [-1, "👎", "Bad suggestion"],
-          ] as const).map(([value, emoji, label]) => (
-            <button
-              key={value}
-              onClick={() => onRate(value)}
-              aria-label={label}
-              aria-pressed={fix.rating === value}
-              title={label}
-              className={`grid h-8 w-8 place-items-center rounded-lg text-base transition ${
-                fix.rating === value
-                  ? "bg-emerald-100 ring-1 ring-inset ring-emerald-300 dark:bg-emerald-500/20 dark:ring-emerald-500/40"
-                  : "grayscale hover:bg-neutral-100 hover:grayscale-0 dark:hover:bg-neutral-800"
-              }`}
-            >
-              {emoji}
-            </button>
-          ))}
+        <div className="ml-auto">
+          <RatingButtons rating={fix.rating} onRate={onRate} />
         </div>
       </div>
 
@@ -1192,7 +1147,6 @@ const WandIcon = () => I(<><path d="m15 4 5 5L9 20l-5-5z" /><path d="M14 6l4 4" 
 const TemplateIcon = () => I(<><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M7 8h10M7 12h10M7 16h6" /></>, 14);
 const CloseIcon = () => I(<path d="M18 6 6 18M6 6l12 12" />);
 const CheckCircleIcon = () => I(<><circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" /></>, 20);
-const AlertIcon = () => I(<><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><path d="M12 9v4M12 17h.01" /></>, 14);
 const RetryIcon = () => I(<><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" /><path d="M3 21v-5h5" /></>, 14);
 const SpinnerIcon = () => (
   <svg width={12} height={12} viewBox="0 0 24 24" fill="none" className="animate-spin" aria-hidden>

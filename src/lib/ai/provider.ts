@@ -26,6 +26,8 @@ export interface GenerateOptions {
   /** Ask the model to answer with a single JSON object. */
   json?: boolean;
   temperature?: number;
+  /** Cap on the answer's length, in tokens. Keeps answers (and quota use) small. */
+  maxOutputTokens?: number;
   /** Defaults to AI_TIMEOUT_MS. */
   timeoutMs?: number;
 }
@@ -70,6 +72,7 @@ async function callGemini(env: AiEnv, opts: GenerateOptions, signal: AbortSignal
       contents: [{ role: "user", parts: [{ text: opts.prompt }] }],
       generationConfig: {
         temperature: opts.temperature ?? 0.4,
+        ...(opts.maxOutputTokens ? { maxOutputTokens: opts.maxOutputTokens } : {}),
         ...(opts.json ? { responseMimeType: "application/json" } : {}),
       },
     }),
@@ -107,6 +110,7 @@ async function callOpenAiCompatible(env: AiEnv, opts: GenerateOptions, signal: A
     body: JSON.stringify({
       model: env.model,
       temperature: opts.temperature ?? 0.4,
+      ...(opts.maxOutputTokens ? { max_tokens: opts.maxOutputTokens } : {}),
       messages: [
         { role: "system", content: opts.system },
         { role: "user", content: opts.prompt },

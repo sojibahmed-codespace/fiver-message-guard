@@ -33,7 +33,7 @@ export default function UserMenu({ user }: { user: User | null }) {
     return (
       <Link
         href="/login"
-        className="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm transition hover:bg-emerald-700"
+        className="whitespace-nowrap rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white shadow-sm transition hover:bg-emerald-700"
       >
         Sign in
       </Link>

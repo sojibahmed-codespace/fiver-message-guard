@@ -60,3 +60,14 @@ export async function refundUse(userId: number, day: string): Promise<void> {
     .set({ count: sql`${schema.aiUsage.count} - 1` })
     .where(and(eq(schema.aiUsage.userId, userId), eq(schema.aiUsage.day, day), gt(schema.aiUsage.count, 0)));
 }
+
+/** Uses left today for this user, without counting one; null = no per-user limit (admins). */
+export async function getRemainingUses(user: Pick<User, "id" | "role">, settings: AiSettings): Promise<number | null> {
+  if (user.role === "admin") return null;
+  const db = await getDb();
+  const [row] = await db
+    .select({ count: schema.aiUsage.count })
+    .from(schema.aiUsage)
+    .where(and(eq(schema.aiUsage.userId, user.id), eq(schema.aiUsage.day, today())));
+  return Math.max(0, settings.perUserDailyLimit - (row?.count ?? 0));
+}

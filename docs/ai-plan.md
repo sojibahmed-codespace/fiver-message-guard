@@ -58,13 +58,13 @@ Settings (existing `settings` table), key `ai`: `{ enabled, perUserDailyLimit (2
 - [x] `POST /api/ai/rate`: `{ id, rating }` → 👍 / 👎 saved to `ai_logs` (only the user who made the request can rate it)
 
 ## Phase 2: Reply assistant
-- [ ] `POST /api/ai/reply`: requires sign-in; input `{ buyerMessage, intent, tone, length, details? }`
+- [x] `POST /api/ai/reply`: requires sign-in; input `{ buyerMessage, intent, tone, length, details? }`
   - intents: answer questions, send offer, ask for details, accept, decline politely, ask for extension, delivery note, other
   - tone: friendly / formal; length: short / detailed
   - include the most relevant templates for the intent as style examples
-- [ ] Also run `analyzeMessage()` on the buyer's message; if it is risky, return a warning for the seller ("The buyer is asking to move off Fiverr. Don't agree to this.")
-- [ ] `/reply` page + link in `SiteHeader`: paste buyer message, choose intent/tone/length, get reply, copy or open in checker (use the existing `HANDOFF_KEY` handoff)
-- [ ] Rating buttons like Phase 1
+- [x] Also run `analyzeMessage()` on the buyer's message; if it is risky, return a warning for the seller ("The buyer is asking to move off Fiverr. Don't agree to this.")
+- [x] `/reply` page + link in `SiteHeader`: paste buyer message, choose intent/tone/length, get reply, copy or open in checker (use the existing `HANDOFF_KEY` handoff)
+- [x] Rating buttons like Phase 1
 
 ## Phase 3: admin AI control + learning loop
 - [ ] Admin "AI" section in `AdminNav`
