@@ -65,6 +65,8 @@ export interface AiSettings {
   styleGuide: string;
   /** How many approved examples to include in a prompt. */
   maxExamples: number;
+  /** AI log entries still waiting for review ("new") are deleted after this many days. */
+  logRetentionDays: number;
 }
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
@@ -73,6 +75,7 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   siteDailyLimit: 500,
   styleGuide: "",
   maxExamples: 5,
+  logRetentionDays: 30,
 };
 
 const d = DEFAULT_AI_SETTINGS;
@@ -85,6 +88,7 @@ export const aiSettingsSchema = z
     siteDailyLimit: z.number().int().min(0).max(1_000_000).catch(d.siteDailyLimit),
     styleGuide: z.string().max(4000).catch(d.styleGuide),
     maxExamples: z.number().int().min(0).max(20).catch(d.maxExamples),
+    logRetentionDays: z.number().int().min(1).max(3650).catch(d.logRetentionDays),
   })
   .catch(d);
 
@@ -92,6 +96,18 @@ export async function getAiSettings(): Promise<AiSettings> {
   const db = await getDb();
   const [row] = await db.select().from(schema.settings).where(eq(schema.settings.key, "ai"));
   return aiSettingsSchema.parse(row?.value ?? {});
+}
+
+/** What the admin panel may show about the AI setup. Never includes the key. */
+export function getAiStatus(): { keySet: boolean; ready: boolean; provider: string; model: string } {
+  const env = getAiEnv();
+  const provider = (process.env.AI_PROVIDER?.trim() || "gemini").toLowerCase();
+  return {
+    keySet: !!process.env.AI_API_KEY?.trim(),
+    ready: !!env,
+    provider: env?.provider ?? provider,
+    model: env?.model ?? (process.env.AI_MODEL?.trim() || (provider === "gemini" ? DEFAULT_GEMINI_MODEL : "")),
+  };
 }
 
 /** True when an API key is configured and AI is turned on in the admin settings. */

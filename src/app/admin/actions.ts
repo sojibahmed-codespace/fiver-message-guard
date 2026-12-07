@@ -8,29 +8,7 @@ import { getDb, schema } from "@/db";
 import { requireAdmin } from "@/lib/auth";
 import { DEFAULT_SETTINGS, getDisabledRuleIds } from "@/lib/data";
 import { CATEGORY_INFO, RULES } from "@/lib/rules";
-
-export type FormState = { error?: string; ok?: string } | undefined;
-
-/** Public pages read from the database, so refresh them after every change. */
-function refreshSite() {
-  revalidatePath("/", "layout");
-}
-
-function slugify(text: string) {
-  return (
-    text
-      .toLowerCase()
-      .normalize("NFKD")
-      .replace(/[^\w\s-]/g, "")
-      .trim()
-      .replace(/[\s_]+/g, "-")
-      .replace(/-+/g, "-")
-      .slice(0, 48) || "item"
-  );
-}
-
-const str = (fd: FormData, key: string) => String(fd.get(key) ?? "").trim();
-const firstError = (e: z.ZodError) => e.issues[0]?.message ?? "Please check the form.";
+import { firstError, refreshSite, slugify, str, type FormState } from "./action-utils";
 
 /* ------------------------------------------------------------------ */
 /* Templates                                                           */

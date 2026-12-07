@@ -15,21 +15,29 @@ const BUDGET_MS = 55_000;
 /** Don't start the second try with less time than this left. */
 const MIN_RETRY_MS = 8_000;
 
-export interface CheckedAnswer {
+/** What every parsed answer has: the message to check, and notes for the user. */
+export interface AiText {
   text: string;
   notes: string;
+}
+
+export type CheckedAnswer<T extends AiText = AiText> = T & {
   /** High and medium issues our analyzer still finds in the text. */
   serious: Finding[];
   retried: boolean;
-}
+};
 
-export interface CheckedOptions {
+export interface CheckedOptions<T extends AiText = AiText> {
   policy: PolicyConfig;
   customWords?: string[];
   temperature?: number;
   maxOutputTokens?: number;
   /** Shown in server logs, e.g. "fix". */
   label: string;
+  /** Reads the model's answer. Defaults to parseAiOutput ({ text, notes }). */
+  parse?: (raw: string) => T;
+  /** The text our analyzer checks. Defaults to the answer's text. */
+  checkText?: (answer: T) => string;
 }
 
 /**
@@ -37,12 +45,13 @@ export interface CheckedOptions {
  * medium issues remain and there is time left. Errors from the first try are thrown, so
  * the caller can refund the use; a failed retry keeps the first answer.
  */
-export async function generateChecked(prompt: Prompt, opts: CheckedOptions): Promise<CheckedAnswer> {
+export async function generateChecked<T extends AiText = AiText>(prompt: Prompt, opts: CheckedOptions<T>): Promise<CheckedAnswer<T>> {
   const started = Date.now();
+  const parse = opts.parse ?? (parseAiOutput as unknown as (raw: string) => T);
   const attempt = async (p: Prompt, timeoutMs: number) => {
     const raw = await generate({ ...p, json: true, timeoutMs, temperature: opts.temperature, maxOutputTokens: opts.maxOutputTokens });
-    const out = parseAiOutput(raw);
-    const left = analyzeMessage(out.text, opts.customWords ?? [], opts.policy).findings;
+    const out = parse(raw);
+    const left = analyzeMessage(opts.checkText ? opts.checkText(out) : out.text, opts.customWords ?? [], opts.policy).findings;
     return { ...out, serious: left.filter((f) => f.severity !== "low") };
   };
 
@@ -74,20 +83,33 @@ const outputSchema = z.object({
     .transform((s) => s.trim().slice(0, 500)),
 });
 
-/** Reads the model's JSON answer ({ text, notes }); falls back to the raw text when it isn't valid JSON. */
-export function parseAiOutput(raw: string): { text: string; notes: string } {
-  const cleaned = raw
+/** Removes a markdown code fence around the model's answer. */
+function stripFence(raw: string): string {
+  return raw
     .trim()
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/, "")
     .trim();
+}
+
+/** The first JSON object in the model's answer that matches the schema, or null. */
+export function parseJsonAnswer<T extends z.ZodTypeAny>(raw: string, schema: T): z.output<T> | null {
+  const cleaned = stripFence(raw);
   for (const candidate of [cleaned, cleaned.match(/\{[\s\S]*\}/)?.[0]]) {
     if (!candidate) continue;
     try {
-      const r = outputSchema.safeParse(JSON.parse(candidate));
-      if (r.success) return { text: normalize(r.data.text), notes: r.data.notes };
+      const r = schema.safeParse(JSON.parse(candidate));
+      if (r.success) return r.data;
     } catch {}
   }
+  return null;
+}
+
+/** Reads the model's JSON answer ({ text, notes }); falls back to the raw text when it isn't valid JSON. */
+export function parseAiOutput(raw: string): AiText {
+  const cleaned = stripFence(raw);
+  const parsed = parseJsonAnswer(cleaned, outputSchema);
+  if (parsed) return { text: normalize(parsed.text), notes: parsed.notes };
   // JSON cut off (e.g. the token cap was reached): keep the "text" value that did arrive.
   const partial = cleaned.match(/^\{\s*"text"\s*:\s*"((?:[^"\\]|\\.)*)/)?.[1];
   if (partial) {
@@ -98,7 +120,7 @@ export function parseAiOutput(raw: string): { text: string; notes: string } {
   return { text: normalize(cleaned), notes: "" };
 }
 
-const normalize = (text: string) => text.replace(/\r\n?/g, "\n").trim().slice(0, 8000);
+export const normalize = (text: string) => text.replace(/\r\n?/g, "\n").trim().slice(0, 8000);
 
 /* ------------------------------------------------------------------ */
 /* Responses                                                           */
@@ -146,11 +168,17 @@ export function logAiError(label: string, err: unknown) {
   console.error(`AI ${label} failed [${code}]:`, err instanceof Error ? err.message : err);
 }
 
-export function aiErrorResponse(label: string, err: unknown) {
+/** Logs the error and returns the friendly message for it (used by routes and server actions). */
+export function aiErrorInfo(label: string, err: unknown): { status: number; code: "disabled" | "busy"; error: string } {
   logAiError(label, err);
   const code = err instanceof AiError ? err.code : "provider_error";
-  if (code === "not_configured") return fail(403, "disabled", "AI is not available right now.");
-  if (code === "timeout") return fail(503, "busy", "AI took too long to answer. Please try again.");
-  if (code === "rate_limited") return fail(503, "busy", "AI is busy right now. Please try again in a minute.");
-  return fail(503, "busy", "AI is busy right now. Please try again later.");
+  if (code === "not_configured") return { status: 403, code: "disabled", error: "AI is not available right now." };
+  if (code === "timeout") return { status: 503, code: "busy", error: "AI took too long to answer. Please try again." };
+  if (code === "rate_limited") return { status: 503, code: "busy", error: "AI is busy right now. Please try again in a minute." };
+  return { status: 503, code: "busy", error: "AI is busy right now. Please try again later." };
+}
+
+export function aiErrorResponse(label: string, err: unknown) {
+  const { status, code, error } = aiErrorInfo(label, err);
+  return fail(status, code, error);
 }

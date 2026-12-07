@@ -4,6 +4,8 @@ import { Avatar } from "@/components/UserMenu";
 import { buttonCls, cardCls } from "@/components/admin/styles";
 import { hasPassword, requireUser } from "@/lib/auth";
 import { getSettings } from "@/lib/data";
+import { getAiEnv, getAiSettings } from "@/lib/ai/config";
+import { getRemainingUses } from "@/lib/ai/limits";
 import { logout } from "../auth/actions";
 import PasswordForm from "./PasswordForm";
 
@@ -12,8 +14,12 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Your account", robots: { index: false } };
 
 export default async function AccountPage({ searchParams }: { searchParams: Promise<{ denied?: string }> }) {
-  const [user, settings, { denied }] = await Promise.all([requireUser(), getSettings(), searchParams]);
-  const withPassword = await hasPassword(user.id);
+  const [user, settings, aiSettings, { denied }] = await Promise.all([requireUser(), getSettings(), getAiSettings(), searchParams]);
+  const aiAvailable = !!getAiEnv() && aiSettings.enabled;
+  const [withPassword, aiLeft] = await Promise.all([
+    hasPassword(user.id),
+    aiAvailable ? getRemainingUses(user, aiSettings) : Promise.resolve(null),
+  ]);
   return (
     <>
       <SiteHeader siteName={settings.siteName} />
@@ -52,6 +58,25 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
             </form>
           </div>
         </section>
+
+        {aiAvailable && (
+          <section className={`${cardCls} mb-6 flex flex-wrap items-center justify-between gap-3 p-5`}>
+            <div>
+              <h2 className="font-semibold">AI uses left today</h2>
+              <p className="text-xs text-neutral-500">For “Fix with AI” and the reply assistant. Resets at midnight UTC.</p>
+            </div>
+            <p className="text-2xl font-semibold tabular-nums">
+              {aiLeft === null ? (
+                "Unlimited"
+              ) : (
+                <>
+                  {aiLeft}
+                  <span className="text-base font-normal text-neutral-500"> / {aiSettings.perUserDailyLimit}</span>
+                </>
+              )}
+            </p>
+          </section>
+        )}
 
         <section className={`${cardCls} p-5`}>
           <h2 className="mb-1 font-semibold">{withPassword ? "Change your password" : "Set a password"}</h2>

@@ -35,10 +35,10 @@ Add to `src/db/schema.ts` (Drizzle table + `SCHEMA_SQL` + the RLS list):
 
 | Table | Columns |
 | --- | --- |
-| `ai_logs` | id serial, user_id int (references `users.id` ON DELETE SET NULL), kind (`fix` \| `reply` \| `template`), input text, context jsonb (intent, tone, etc.), output text, passed_check boolean, rating smallint null (1 / -1), status text default `new` (`new` \| `approved` \| `rejected`), corrected text null, created_at |
+| `ai_logs` | id serial, user_id int (references `users.id` ON DELETE SET NULL), kind (`fix` \| `reply` \| `template` \| `example`), input text, context jsonb (intent, tone, etc.), output text, passed_check boolean, rating smallint null (1 / -1), status text default `new` (`new` \| `approved` \| `rejected`), corrected text null, label text null (`safe` \| `risky`), created_at. Manual training examples are rows with kind `example`. |
 | `ai_usage` | user_id int (references `users.id` ON DELETE CASCADE), day date, count int; primary key (user_id, day) |
 
-Settings (existing `settings` table), key `ai`: `{ enabled, perUserDailyLimit (20), siteDailyLimit (500), styleGuide, maxExamples (5) }`.
+Settings (existing `settings` table), key `ai`: `{ enabled, perUserDailyLimit (20), siteDailyLimit (500), styleGuide, maxExamples (5), logRetentionDays (30) }`. Key `aiCleanup` remembers the day the log cleanup last ran.
 
 ---
 
@@ -67,14 +67,16 @@ Settings (existing `settings` table), key `ai`: `{ enabled, perUserDailyLimit (2
 - [x] Rating buttons like Phase 1
 
 ## Phase 3: admin AI control + learning loop
-- [ ] Admin "AI" section in `AdminNav`
-- [ ] AI settings page: on/off, limits, style guide, max examples; shows whether the env key is configured (never shows the key)
-- [ ] AI log page: list with filters (kind, rating, status, user); each entry: Approve / Edit & approve (saves `corrected`) / Reject
-- [ ] Prompts use the newest approved examples (corrected text wins over output) as few-shot examples
-- [ ] Export button: download approved examples as JSONL (`{ "input", "output", "kind", "label" }`) for training
-- [ ] AI template writer: in the template editor, "Draft with AI" from a short description → fills the body (owner edits before saving)
-- [ ] Dashboard: AI requests today, 👍 rate, examples ready for training
-- [ ] Account page (`/account`): show the user's AI uses left today
+- [x] Admin "AI" section in `AdminNav` (AI settings, AI log, Examples)
+- [x] AI settings page (`/admin/ai`): on/off, limits, style guide, max examples, log retention; shows whether the env key is configured (never shows the key), provider and model, "Test connection", today's site-wide usage
+- [x] AI log page (`/admin/ai/logs`): paginated in SQL, filters in the URL (kind, status, rating, search in texts and user email); each entry: Approve / Edit & approve (saves `corrected`, live policy check) / Reject / Delete. Approving a fix log labels it `risky`
+- [x] Examples page (`/admin/ai/examples`): approved logs + manual examples (kind `example`: text, Safe / Risky, category, optional safe version), counters and progress toward the Phase 4 goal
+- [x] Prompts use the newest approved examples of the same kind that pass the policy check (corrected text wins over output), up to `maxExamples`, shortest first; email addresses are replaced
+- [x] Export button: `/admin/ai/export` downloads a JSONL training file, one `{ "text", "label": "safe" | "risky", "category", "source": "fix" | "reply" | "example" }` per line, without duplicates, user ids or emails
+- [x] AI template writer: in the template editor, "✨ Draft with AI" from a short description + category → fills title, description and body with `{{placeholders}}` (owner edits before saving); logged as kind `template`
+- [x] Dashboard: AI requests today (and the cap), 👍 rate over 30 days, logs waiting for review, examples ready for training
+- [x] Account page (`/account`): show the user's AI uses left today ("Unlimited" for admins)
+- [x] Privacy cleanup: unreviewed (`new`) logs older than `logRetentionDays` are deleted, at most once a day, when an admin opens the AI log
 
 ## Phase 4: our own trained model (after ~500–1,000 approved examples)
 - [ ] `training/classifier.ipynb`: Google Colab notebook (free GPU). Loads the exported JSONL, fine-tunes a small text classifier (safe / risky + category), exports quantized ONNX

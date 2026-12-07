@@ -16,7 +16,7 @@ There is no test framework. Verify changes by running the app (or a small script
 ## Stack
 - Next.js 15 (App Router, server actions), React 19, TypeScript, Tailwind CSS v4
 - Drizzle ORM. Production DB is Supabase Postgres through node-postgres (`pg`, transaction pooler). Do not switch back to `postgres.js`: Supabase's pooler hangs on its pipelined queries. Without `DATABASE_URL`, embedded PGlite in `./.data/` (git-ignored) is used. No migration tool: tables are created by `SCHEMA_SQL` in `src/db/schema.ts` on startup.
-- Accounts: Google sign-in through Supabase Auth (`src/lib/supabase/`, `/auth/callback`), optional email + password. The app keeps its own session: JWT (jose) in the httpOnly cookie `fmg_admin`. The `users` table has `role` `admin` | `user`; the first account becomes admin.
+- Accounts: Google sign-in through Supabase Auth (`src/lib/supabase/`, `/auth/callback`), optional email + password. The app keeps its own session: JWT (jose) in the httpOnly cookie `fmg_session`. The `users` table has `role` `admin` | `user`; the first account becomes admin.
 - Validation with zod; passwords with bcryptjs.
 
 ## Map
@@ -31,13 +31,14 @@ There is no test framework. Verify changes by running the app (or a small script
 | `src/lib/auth.ts` | `getCurrentUser()`, `requireUser()`, `requireAdmin()`, sessions, login throttling |
 | `src/lib/session-token.ts`, `src/middleware.ts` | Session JWT; redirects signed-out visitors of `/admin` and `/account` to `/login` |
 | `src/app/auth/actions.ts`, `src/app/login/`, `src/app/account/` | Sign-in (Google / password), sign-out, account page |
-| `src/app/admin/actions.ts` | All admin server actions (each calls `requireAdmin()` then `refreshSite()`) |
+| `src/app/admin/actions.ts`, `src/app/admin/ai-actions.ts` | Admin server actions (each calls `requireAdmin()`, validates with zod, then `refreshSite()`). `ai-actions.ts` has the AI ones (settings, test connection, log review, examples, template draft); `action-utils.ts` has their shared helpers. |
 | `src/app/admin/(panel)/users/` | Admin: promote/demote and delete users |
 | `src/app/admin/(panel)/…` | Admin pages. Shared UI lives in `src/components/admin/` (`styles.tsx` is server-safe; `ui.tsx` is `"use client"`) |
 | `src/components/MessageChecker.tsx` | The main checker UI (client). Other pages hand it a message through `HANDOFF_KEY` (`src/lib/handoff.ts`). |
 | `src/app/api/analyze/route.ts` | Public JSON API for the analyzer |
-| `src/lib/ai/` | AI (server-only): `config.ts` (env + `ai` settings, `isAiAvailable()`), `provider.ts` (`generate()` for Gemini / OpenAI-compatible), `limits.ts` (daily limits via `ai_usage`), `prompts.ts` (prompt builders and their shared parts), `run.ts` (`generateChecked()`: generate → parse → re-check → retry once, plus the routes' error responses), `buyer-warning.ts` (seller warning for a risky buyer message). `constants.ts` is shared with the browser (limits, reply intents/tones/lengths). |
+| `src/lib/ai/` | AI (server-only): `config.ts` (env + `ai` settings, `isAiAvailable()`), `provider.ts` (`generate()` for Gemini / OpenAI-compatible), `limits.ts` (daily limits via `ai_usage`), `prompts.ts` (prompt builders and their shared parts), `run.ts` (`generateChecked()`: generate → parse → re-check → retry once, plus the routes' error responses), `buyer-warning.ts` (seller warning for a risky buyer message), `admin.ts` (admin log queries, stats, daily log cleanup), `training.ts` (approved examples as few-shot and training data, the JSONL export lines). `constants.ts` is shared with the browser (limits, reply intents/tones/lengths). |
 | `src/app/api/ai/fix`, `src/app/api/ai/reply`, `src/app/api/ai/rate` | "Fix with AI" rewrite and reply assistant (sign-in required, re-checked with `analyzeMessage()`, logged to `ai_logs`), and 👍/👎 rating |
+| `src/app/admin/(panel)/ai/` | Admin AI pages: settings (`/admin/ai`), log and review (`/admin/ai/logs`, `/admin/ai/logs/[id]`), examples (`/admin/ai/examples`), training file download (`/admin/ai/export`, a route handler) |
 | `src/app/reply/`, `src/components/ReplyAssistant.tsx` | Reply assistant page. `src/components/AiShared.tsx` has the UI it shares with the checker (rating buttons, policy status line). |
 
 ## Rules

@@ -6,6 +6,15 @@ export const AI_MAX_MESSAGE = 4000;
 /** Longest "Anything to include?" text for the reply assistant, in characters. */
 export const AI_MAX_DETAILS = 1000;
 
+/** Allowed values in the admin's AI settings form. */
+export const AI_SETTINGS_LIMITS = {
+  perUserDailyLimit: { min: 1, max: 200 },
+  siteDailyLimit: { min: 1, max: 10_000 },
+  maxExamples: { min: 0, max: 10 },
+  styleGuide: { max: 2000 },
+  logRetentionDays: { min: 7, max: 365 },
+} as const;
+
 /** What the seller wants to say. Ids are stored in ai_logs.context, so don't rename them. */
 export const REPLY_INTENTS = [
   { id: "answer", label: "Answer questions" },
