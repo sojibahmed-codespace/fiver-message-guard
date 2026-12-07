@@ -93,6 +93,14 @@ Settings (existing `settings` table), key `ai`: `{ enabled, perUserDailyLimit (2
 - [x] Account page (`/account`): show the user's AI uses left today ("Unlimited" for admins)
 - [x] Privacy cleanup: unreviewed (`new`) logs older than `logRetentionDays` are deleted, at most once a day, when an admin opens the AI log
 
+## Editor version history (client-side only)
+- [x] `src/hooks/useVersionHistory.ts`: versions `{ id, text, source, createdAt }` in localStorage (max 20, the first is always kept); the current text is saved before any replacement (Accept polish, Fix all, template, handoff, restore); edits made after an AI action are saved as "Your edit"
+- [x] Undo bar after a replacement ("Polished version applied · Undo", 8 s); new text is typed with `execCommand("insertText")` so Ctrl/Cmd+Z works
+- [x] "Versions" toolbar button (count badge) + panel (side panel / bottom sheet): label, time, preview, word diff (`src/lib/word-diff.ts`, LCS on words), Restore / Copy / Compare with original; "Back to original" button
+- [x] Polish panel: "Show changes" (word diff) / "Clean view"
+- [x] The checker's draft and history survive a refresh; Clear starts a new history
+- [x] `/reply`: each reply (and your edits) kept as versions; a new buyer message starts a new history
+
 ## Phase 4: our own trained model (after ~500–1,000 approved examples)
 - [ ] `training/classifier.ipynb`: Google Colab notebook (free GPU). Loads the exported JSONL, fine-tunes a small text classifier (safe / risky + category), exports quantized ONNX
 - [ ] `training/README.md`: step-by-step for the owner

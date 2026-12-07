@@ -1,15 +1,25 @@
 "use client";
 
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { analyzeMessage, messageRanges, type Finding, type PolicyConfig } from "@/lib/analyzer";
 import type { Template, TemplateCategoryInfo } from "@/lib/templates";
 import type { Severity } from "@/lib/rules";
 import { grammarIssues, useSpelling, type WritingIssue } from "@/lib/writing";
 import { AI_MAX_MESSAGE } from "@/lib/ai/constants";
-import { HANDOFF_KEY } from "@/lib/handoff";
+import { handOff, takeHandoff } from "@/lib/handoff";
 import TemplateBrowser from "@/components/TemplateBrowser";
 import { PolicyStatus, RatingButtons, rateAiAnswer } from "@/components/AiShared";
+import { replaceTextareaValue, useVersionHistory, type Version, type VersionSource } from "@/hooks/useVersionHistory";
+import {
+  DiffLegend,
+  DiffText,
+  RestoreIcon,
+  UndoToast,
+  VersionsButton,
+  VersionsPanel,
+  useUndoShortcut,
+} from "@/components/VersionHistory";
 
 /* ------------------------------------------------------------------ */
 /* Styling tokens                                                      */
@@ -62,6 +72,10 @@ const VERDICT = {
 const WEIGHT: Record<Severity, number> = { high: 40, medium: 15, low: 3 };
 const WORDS_KEY = "fmg-custom-words";
 const DICT_KEY = "fmg-dictionary";
+/** The message in the editor, so a page refresh keeps it (this browser only). */
+const DRAFT_KEY = "fmg-draft";
+/** Earlier versions of the message (this browser only). */
+const VERSIONS_KEY = "fmg-versions";
 
 /* Both editor layers must share exactly these text metrics. */
 const EDITOR_TEXT = "px-4 py-4 text-[15px] leading-7 font-sans whitespace-pre-wrap break-words";
@@ -126,6 +140,11 @@ export default function MessageChecker({
   const [aiPolish, setAiPolish] = useState<AiPolish | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [draftReady, setDraftReady] = useState(false);
+  const [showVersions, setShowVersions] = useState(false);
+  /** The last replacement, for "Undo". */
+  const [undo, setUndo] = useState<{ id: number; message: string; previous: string; applied: string } | null>(null);
+  const { versions, save: saveVersion, reset: resetVersions } = useVersionHistory(VERSIONS_KEY);
 
   const taRef = useRef<HTMLTextAreaElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
@@ -134,18 +153,31 @@ export default function MessageChecker({
 
   /* ---------- persisted settings ---------- */
   useEffect(() => {
+    let start = "";
     try {
-      const handoff = sessionStorage.getItem(HANDOFF_KEY);
-      if (handoff) {
-        sessionStorage.removeItem(HANDOFF_KEY);
-        setText(handoff);
-      }
+      start = localStorage.getItem(DRAFT_KEY) ?? "";
     } catch {}
+    const handoff = takeHandoff();
+    if (handoff?.text && handoff.text !== start) {
+      // A message from another page replaces the draft: keep the draft as a version first.
+      saveVersion(start);
+      if (handoff.source) saveVersion(handoff.text, handoff.source);
+      start = handoff.text;
+    }
+    setText(start);
+    setDraftReady(true);
     try {
       setCustomInput(localStorage.getItem(WORDS_KEY) ?? "");
       setDictionary(JSON.parse(localStorage.getItem(DICT_KEY) ?? "[]"));
     } catch {}
-  }, []);
+  }, [saveVersion]);
+  useEffect(() => {
+    if (!draftReady) return;
+    try {
+      if (text) localStorage.setItem(DRAFT_KEY, text);
+      else localStorage.removeItem(DRAFT_KEY);
+    } catch {}
+  }, [text, draftReady]);
   useEffect(() => {
     try {
       localStorage.setItem(WORDS_KEY, customInput);
@@ -263,11 +295,54 @@ export default function MessageChecker({
   }
 
   function replace(item: Item, value: string) {
-    const next = text.slice(0, item.start) + value + text.slice(item.end);
     const caret = item.start + value.length;
-    pendingSelection.current = [caret, caret];
     setSelected(null);
-    setText(next);
+    // Typed into the textarea, so Ctrl/Cmd+Z can undo a single fix too.
+    if (replaceTextareaValue(taRef.current, value, item.start, item.end)) {
+      taRef.current?.setSelectionRange(caret, caret);
+      setCursor(caret);
+      return;
+    }
+    pendingSelection.current = [caret, caret];
+    setText(text.slice(0, item.start) + value + text.slice(item.end));
+  }
+
+  /**
+   * Every action that replaces the whole message goes through here: the current text is
+   * saved as a version first (so nothing is lost), the new text is typed into the textarea
+   * (so the browser's own undo works), and `source` records the new text as a version.
+   */
+  function replaceText(next: string, opts: { source?: VersionSource; undo?: string; caretAtStart?: boolean } = {}) {
+    const previous = text;
+    if (next === previous) return;
+    saveVersion(previous);
+    if (opts.source) saveVersion(next, opts.source);
+    setSelected(null);
+    if (!replaceTextareaValue(taRef.current, next)) {
+      pendingSelection.current = [next.length, next.length];
+      setText(next);
+    }
+    if (opts.caretAtStart) pendingSelection.current = [0, 0];
+    setUndo(opts.undo ? { id: Date.now(), message: opts.undo, previous, applied: next } : null);
+  }
+
+  function undoReplace() {
+    if (!undo) return;
+    replaceText(undo.previous);
+    setUndo(null);
+  }
+  const closeUndo = useCallback(() => setUndo(null), []);
+  const closeVersions = useCallback(() => setShowVersions(false), []);
+  useUndoShortcut(undo ? undoReplace : null);
+
+  // The Undo bar only makes sense while the replaced text is still there.
+  useEffect(() => {
+    if (undo && text !== undo.applied) setUndo(null);
+  }, [text, undo]);
+
+  function restoreVersion(v: Version, label: string) {
+    setShowVersions(false);
+    replaceText(v.text, { undo: `${label} restored` });
   }
 
   function fixAllWriting() {
@@ -277,17 +352,16 @@ export default function MessageChecker({
     for (const i of [...fixable].sort((a, b) => b.start - a.start)) {
       next = next.slice(0, i.start) + i.writing!.replacements[0] + next.slice(i.end);
     }
-    setSelected(null);
-    setText(next);
+    replaceText(next, { source: "fix-all", undo: "Spelling and grammar fixed" });
   }
 
   function applyTemplate(value: string) {
-    if (text.trim() && text !== value && !window.confirm("Replace your current message with this template?")) return;
-    pendingSelection.current = [0, 0];
-    setSelected(null);
-    setText(value);
+    // No confirm needed: the current message is kept in Versions.
     setShowTemplates(false);
+    replaceText(value, { source: "template", undo: "Template inserted", caretAtStart: true });
   }
+
+  const original = versions[0]?.source === "original" ? versions[0] : null;
 
   useEffect(() => {
     if (!showTemplates) return;
@@ -356,9 +430,7 @@ export default function MessageChecker({
       !window.confirm("Your message changed after this suggestion was written. Replace it with the suggestion?")
     )
       return;
-    pendingSelection.current = [aiPolish.text.length, aiPolish.text.length];
-    setSelected(null);
-    setText(aiPolish.text);
+    replaceText(aiPolish.text, { source: "polish", undo: "Polished version applied" });
     setAiPolish(null);
     setAiError(null);
   }
@@ -433,6 +505,17 @@ export default function MessageChecker({
                 <TemplateIcon />
                 Templates
               </button>
+              {versions.length > 1 && <VersionsButton count={versions.length} onClick={() => setShowVersions(true)} />}
+              {original && text !== original.text && (
+                <ToolbarButton
+                  aria-label="Back to original"
+                  title="Put your original message back (you can undo this)"
+                  onClick={() => replaceText(original.text, { undo: "Original restored" })}
+                >
+                  <RestoreIcon />
+                  <span className="hidden sm:inline">Back to original</span>
+                </ToolbarButton>
+              )}
               <ToolbarButton
                 aria-label="Copy message"
                 disabled={!text}
@@ -451,7 +534,10 @@ export default function MessageChecker({
                 aria-label="Clear message"
                 disabled={!text}
                 onClick={() => {
+                  // A new message starts a new history.
                   setText("");
+                  resetVersions();
+                  setUndo(null);
                   setSelected(null);
                   setCursor(null);
                   taRef.current?.focus();
@@ -664,9 +750,7 @@ export default function MessageChecker({
                       href="/login?next=/"
                       onClick={() => {
                         // Bring the message back after signing in.
-                        try {
-                          sessionStorage.setItem(HANDOFF_KEY, text);
-                        } catch {}
+                        handOff(text);
                       }}
                       className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/30 dark:hover:bg-emerald-500/20"
                     >
@@ -772,6 +856,11 @@ export default function MessageChecker({
           </div>
         </div>
       )}
+
+      {showVersions && (
+        <VersionsPanel versions={versions} current={text} onRestore={restoreVersion} onClose={closeVersions} />
+      )}
+      {undo && <UndoToast key={undo.id} message={undo.message} onUndo={undoReplace} onClose={closeUndo} />}
     </div>
   );
 }
@@ -942,6 +1031,7 @@ function AiPolishPanel({
   onDismiss: () => void;
   onRate: (rating: 1 | -1) => void;
 }) {
+  const [view, setView] = useState<"changes" | "clean">("changes");
   return (
     <div
       ref={panelRef}
@@ -968,20 +1058,53 @@ function AiPolishPanel({
         </div>
       </div>
 
-      <div className="grid gap-3 p-4 sm:grid-cols-2">
-        <div className="min-w-0">
-          <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-neutral-500">Original</p>
-          <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-neutral-50 px-3.5 py-3 text-sm leading-6 text-neutral-600 dark:bg-neutral-800/60 dark:text-neutral-400">
-            <MarkedText text={polish.original} customWords={customWords} policyConfig={policyConfig} />
-          </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
+        <div className="inline-flex rounded-lg bg-neutral-100 p-0.5 text-[13px] dark:bg-neutral-800" role="tablist" aria-label="Suggestion view">
+          {([
+            ["changes", "Show changes"],
+            ["clean", "Clean view"],
+          ] as const).map(([v, l]) => (
+            <button
+              key={v}
+              type="button"
+              role="tab"
+              aria-selected={view === v}
+              onClick={() => setView(v)}
+              className={`rounded-md px-3 py-1 font-medium transition ${
+                view === v
+                  ? "bg-white text-neutral-900 shadow-sm dark:bg-neutral-700 dark:text-white"
+                  : "text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200"
+              }`}
+            >
+              {l}
+            </button>
+          ))}
         </div>
-        <div className="min-w-0">
-          <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-emerald-700 dark:text-emerald-400">Suggestion</p>
-          <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-emerald-50/60 px-3.5 py-3 text-sm leading-6 text-neutral-900 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-500/5 dark:text-neutral-100 dark:ring-emerald-500/25">
-            <MarkedText text={polish.text} customWords={customWords} policyConfig={policyConfig} />
-          </div>
-        </div>
+        {view === "changes" && <DiffLegend removed="removed" added="added" />}
       </div>
+
+      {view === "changes" ? (
+        <div className="p-4 pb-3">
+          <div className="max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-neutral-50 px-3.5 py-3 text-sm leading-6 text-neutral-800 ring-1 ring-inset ring-neutral-200 dark:bg-neutral-800/60 dark:text-neutral-200 dark:ring-neutral-700">
+            <DiffText before={polish.original} after={polish.text} />
+          </div>
+        </div>
+      ) : (
+        <div className="grid gap-3 p-4 pb-3 sm:grid-cols-2">
+          <div className="min-w-0">
+            <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-neutral-500">Original</p>
+            <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-neutral-50 px-3.5 py-3 text-sm leading-6 text-neutral-600 dark:bg-neutral-800/60 dark:text-neutral-400">
+              <MarkedText text={polish.original} customWords={customWords} policyConfig={policyConfig} />
+            </div>
+          </div>
+          <div className="min-w-0">
+            <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-emerald-700 dark:text-emerald-400">Suggestion</p>
+            <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-emerald-50/60 px-3.5 py-3 text-sm leading-6 text-neutral-900 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-500/5 dark:text-neutral-100 dark:ring-emerald-500/25">
+              <MarkedText text={polish.text} customWords={customWords} policyConfig={policyConfig} />
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-col gap-2 px-4 pb-4">
         <PolicyStatus text={polish.text} customWords={customWords} policyConfig={policyConfig} />

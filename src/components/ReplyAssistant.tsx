@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { PolicyConfig } from "@/lib/analyzer";
@@ -14,13 +14,18 @@ import {
   type ReplyLength,
   type ReplyTone,
 } from "@/lib/ai/constants";
-import { HANDOFF_KEY } from "@/lib/handoff";
+import { handOff } from "@/lib/handoff";
 import { PolicyStatus, RatingButtons, rateAiAnswer } from "@/components/AiShared";
+import { replaceTextareaValue, useVersionHistory, type Version } from "@/hooks/useVersionHistory";
+import { UndoToast, VersionsButton, VersionsPanel, useUndoShortcut } from "@/components/VersionHistory";
 
 /** Tone and length, remembered in this browser. */
 const PREFS_KEY = "fmg-reply-prefs";
 /** The form, kept for a moment while the user signs in. */
 const DRAFT_KEY = "fmg-reply-draft";
+/** Earlier replies for the current buyer message, and the reply as last edited (this browser only). */
+const VERSIONS_KEY = "fmg-reply-versions";
+const REPLY_TEXT_KEY = "fmg-reply-text";
 
 interface Props {
   /** An AI key is configured and AI is turned on. */
@@ -33,9 +38,8 @@ interface Props {
 
 /** A reply from /api/ai/reply. */
 type Reply = {
-  id: number;
-  /** The AI's text, to tell whether the user edited it. */
-  original: string;
+  /** null = brought back from this browser's history after a refresh (can't be rated). */
+  id: number | null;
   text: string;
   notes: string;
   buyerWarning: string[] | null;
@@ -60,6 +64,12 @@ export default function ReplyAssistant({ aiAvailable, signedIn, initialRemaining
   const [copied, setCopied] = useState(false);
   const prefsLoaded = useRef(false);
   const resultRef = useRef<HTMLDivElement>(null);
+  const replyRef = useRef<HTMLTextAreaElement>(null);
+  const [showVersions, setShowVersions] = useState(false);
+  const [undo, setUndo] = useState<{ id: number; message: string; previous: string; applied: string } | null>(null);
+  const history = useVersionHistory(VERSIONS_KEY);
+  const { versions, tag: historyFor, hydrated: historyReady, save: saveVersion, reset: resetVersions } = history;
+  const restored = useRef(false);
 
   /* ---------- remembered settings and the draft from before sign-in ---------- */
   useEffect(() => {
@@ -90,6 +100,54 @@ export default function ReplyAssistant({ aiAvailable, signedIn, initialRemaining
     } catch {}
   }, [tone, length]);
 
+  // After a refresh, bring back the last reply and its buyer message from this browser's history.
+  useEffect(() => {
+    if (!historyReady || restored.current) return;
+    restored.current = true;
+    if (!versions.length) return;
+    let text = versions[versions.length - 1].text;
+    try {
+      text = localStorage.getItem(REPLY_TEXT_KEY) || text;
+    } catch {}
+    setReply((r) => r ?? { id: null, text, notes: "", buyerWarning: null, rating: 0 });
+    setBuyerMessage((b) => b || historyFor);
+  }, [historyReady, versions, historyFor]);
+
+  const replyText = reply?.text ?? null;
+  useEffect(() => {
+    if (!historyReady || replyText === null) return;
+    try {
+      localStorage.setItem(REPLY_TEXT_KEY, replyText);
+    } catch {}
+  }, [historyReady, replyText]);
+
+  const closeUndo = useCallback(() => setUndo(null), []);
+  const closeVersions = useCallback(() => setShowVersions(false), []);
+  useEffect(() => {
+    if (undo && replyText !== undo.applied) setUndo(null);
+  }, [replyText, undo]);
+
+  /** Puts `next` in the reply box (typed, so Ctrl/Cmd+Z works); the current text is kept as a version first. */
+  function replaceReply(next: string, undoMessage?: string) {
+    if (!reply || next === reply.text) return;
+    const previous = reply.text;
+    saveVersion(previous);
+    if (!replaceTextareaValue(replyRef.current, next)) setReply((r) => (r ? { ...r, text: next } : r));
+    setUndo(undoMessage ? { id: Date.now(), message: undoMessage, previous, applied: next } : null);
+  }
+  const undoReplace = undo
+    ? () => {
+        replaceReply(undo.previous);
+        setUndo(null);
+      }
+    : null;
+  useUndoShortcut(undoReplace);
+
+  function restoreVersion(v: Version, label: string) {
+    setShowVersions(false);
+    replaceReply(v.text, `${label} restored`);
+  }
+
   // Bring a new reply into view (on phones it is below the form).
   const replyId = reply?.id ?? null;
   useEffect(() => {
@@ -104,8 +162,6 @@ export default function ReplyAssistant({ aiAvailable, signedIn, initialRemaining
     if (!message) return setError({ text: "Paste the buyer's message first.", at });
     if (message.length > AI_MAX_MESSAGE)
       return setError({ text: `The buyer's message is too long. The limit is ${AI_MAX_MESSAGE.toLocaleString("en-US")} characters.`, at });
-    if (reply && reply.text.trim() !== reply.original.trim() && !window.confirm("Write a new reply? Your edits to this one will be lost."))
-      return;
 
     setLoading(true);
     setError(null);
@@ -129,9 +185,14 @@ export default function ReplyAssistant({ aiAvailable, signedIn, initialRemaining
         });
         return;
       }
+      // Earlier replies to the same buyer message (and your edits) stay in Versions;
+      // a new buyer message starts a new history.
+      if (historyFor !== message) resetVersions(message);
+      else if (reply) saveVersion(reply.text);
+      saveVersion(data.text, "reply");
+      setUndo(null);
       setReply({
         id: data.id,
-        original: data.text,
         text: data.text,
         notes: typeof data.notes === "string" ? data.notes : "",
         buyerWarning: Array.isArray(data.buyerWarning) && data.buyerWarning.length ? data.buyerWarning : null,
@@ -159,14 +220,12 @@ export default function ReplyAssistant({ aiAvailable, signedIn, initialRemaining
 
   function openInChecker() {
     if (!reply) return;
-    try {
-      sessionStorage.setItem(HANDOFF_KEY, reply.text);
-    } catch {}
+    handOff(reply.text, "reply");
     router.push("/");
   }
 
   async function rate(rating: 1 | -1) {
-    if (!reply) return;
+    if (!reply || reply.id === null) return;
     const { id, rating: before } = reply;
     const set = (r: Reply["rating"]) => setReply((x) => (x && x.id === id ? { ...x, rating: r } : x));
     set(rating);
@@ -322,13 +381,20 @@ export default function ReplyAssistant({ aiAvailable, signedIn, initialRemaining
                 <span aria-hidden>✨</span>
                 Your reply
               </label>
-              <span className="text-xs text-neutral-500">{usesLeft}</span>
+              <span className="flex items-center gap-2">
+                <span className="text-xs text-neutral-500">{usesLeft}</span>
+                {versions.length > 1 && <VersionsButton count={versions.length} onClick={() => setShowVersions(true)} className="-mr-1.5" />}
+              </span>
             </div>
             <div className="flex flex-col gap-2 p-4">
               <textarea
+                ref={replyRef}
                 id="reply-text"
                 value={reply.text}
-                onChange={(e) => setReply({ ...reply, text: e.target.value })}
+                onChange={(e) => {
+                  const text = e.target.value;
+                  setReply((r) => (r ? { ...r, text } : r));
+                }}
                 rows={Math.min(18, Math.max(8, reply.text.split("\n").length + 2))}
                 className={`${FIELD} max-h-[36rem] min-h-48 resize-y bg-emerald-50/40 field-sizing-content dark:bg-emerald-500/5`}
               />
@@ -364,9 +430,11 @@ export default function ReplyAssistant({ aiAvailable, signedIn, initialRemaining
                 {loading ? <SpinnerIcon /> : <RetryIcon />}
                 {loading ? "Writing…" : "Try again"}
               </button>
-              <div className="ml-auto">
-                <RatingButtons rating={reply.rating} onRate={rate} />
-              </div>
+              {reply.id !== null && (
+                <div className="ml-auto">
+                  <RatingButtons rating={reply.rating} onRate={rate} />
+                </div>
+              )}
             </div>
             <p className="border-t border-neutral-200 bg-neutral-50/60 px-4 py-2 text-[11px] leading-4 text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950/30">
               The buyer&apos;s message is sent to an AI service to write this reply.
@@ -386,6 +454,11 @@ export default function ReplyAssistant({ aiAvailable, signedIn, initialRemaining
           </div>
         )}
       </section>
+
+      {showVersions && reply && (
+        <VersionsPanel versions={versions} current={reply.text} onRestore={restoreVersion} onClose={closeVersions} />
+      )}
+      {undo && undoReplace && <UndoToast key={undo.id} message={undo.message} onUndo={undoReplace} onClose={closeUndo} />}
     </div>
   );
 }

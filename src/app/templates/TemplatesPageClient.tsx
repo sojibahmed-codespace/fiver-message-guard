@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import TemplateBrowser from "@/components/TemplateBrowser";
-import { HANDOFF_KEY } from "@/lib/handoff";
+import { handOff } from "@/lib/handoff";
 import type { Template, TemplateCategoryInfo } from "@/lib/templates";
 
 export default function TemplatesPageClient({
@@ -20,9 +20,7 @@ export default function TemplatesPageClient({
       variant="page"
       useLabel="Open in checker"
       onUse={(text) => {
-        try {
-          sessionStorage.setItem(HANDOFF_KEY, text);
-        } catch {}
+        handOff(text, "template");
         router.push("/");
       }}
     />
