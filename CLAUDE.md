@@ -36,6 +36,8 @@ There is no test framework. Verify changes by running the app (or a small script
 | `src/app/admin/(panel)/…` | Admin pages. Shared UI lives in `src/components/admin/` (`styles.tsx` is server-safe; `ui.tsx` is `"use client"`) |
 | `src/components/MessageChecker.tsx` | The main checker UI (client) |
 | `src/app/api/analyze/route.ts` | Public JSON API for the analyzer |
+| `src/lib/ai/` | AI (server-only): `config.ts` (env + `ai` settings, `isAiAvailable()`), `provider.ts` (`generate()` for Gemini / OpenAI-compatible), `limits.ts` (daily limits via `ai_usage`), `prompts.ts` (prompt builders). `constants.ts` is shared with the browser. |
+| `src/app/api/ai/fix`, `src/app/api/ai/rate` | "Fix with AI" rewrite (sign-in required, re-checked with `analyzeMessage()`, logged to `ai_logs`) and 👍/👎 rating |
 
 ## Rules
 - Keep secrets server-side. API keys are read from env vars only in server code (`import "server-only"`), never sent to the browser or committed. `.env*` is git-ignored except `.env.example`; add every new env var there with a comment.

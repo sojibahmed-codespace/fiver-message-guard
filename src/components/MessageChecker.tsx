@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { analyzeMessage, messageRanges, type Finding, type PolicyConfig } from "@/lib/analyzer";
 import type { Template, TemplateCategoryInfo } from "@/lib/templates";
 import type { Severity } from "@/lib/rules";
 import { grammarIssues, useSpelling, type WritingIssue } from "@/lib/writing";
+import { AI_MAX_MESSAGE } from "@/lib/ai/constants";
 import TemplateBrowser from "@/components/TemplateBrowser";
 
 /** Key used by the /templates page to hand a message over to the checker. */
@@ -78,6 +80,18 @@ type Item = {
 
 type Filter = Tone | "all";
 
+/** A "Fix with AI" answer from /api/ai/fix. */
+type AiFix = {
+  id: number;
+  /** The message that was sent to the AI. */
+  original: string;
+  text: string;
+  notes: string;
+  /** Uses left today; null = no daily limit (admins). */
+  remaining: number | null;
+  rating: 0 | 1 | -1;
+};
+
 /* ------------------------------------------------------------------ */
 
 interface Props {
@@ -87,9 +101,19 @@ interface Props {
   policyConfig: PolicyConfig;
   /** Words the admin marked as always spelled correctly. */
   siteDictionary: string[];
+  /** An AI key is configured and AI is turned on. */
+  aiAvailable?: boolean;
+  signedIn?: boolean;
 }
 
-export default function MessageChecker({ templates, categories, policyConfig, siteDictionary }: Props) {
+export default function MessageChecker({
+  templates,
+  categories,
+  policyConfig,
+  siteDictionary,
+  aiAvailable = false,
+  signedIn = false,
+}: Props) {
   const [text, setText] = useState("");
   const [conversation, setConversation] = useState(false);
   const [customInput, setCustomInput] = useState("");
@@ -100,9 +124,13 @@ export default function MessageChecker({ templates, categories, policyConfig, si
   const [selected, setSelected] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
+  const [aiFix, setAiFix] = useState<AiFix | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
 
   const taRef = useRef<HTMLTextAreaElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
+  const aiPanelRef = useRef<HTMLDivElement>(null);
   const pendingSelection = useRef<[number, number] | null>(null);
 
   /* ---------- persisted settings ---------- */
@@ -277,6 +305,92 @@ export default function MessageChecker({ templates, categories, policyConfig, si
     setDictionary((d) => (d.includes(word.toLowerCase()) ? d : [...d, word.toLowerCase()]));
   }
 
+  /* ---------- AI ---------- */
+  const showAi = aiAvailable && !conversation && policyCount > 0;
+
+  async function requestAiFix(message: string) {
+    if (aiLoading) return;
+    if (message.trim().length > AI_MAX_MESSAGE) {
+      setAiError(`Your message is too long for AI. The limit is ${AI_MAX_MESSAGE.toLocaleString("en-US")} characters.`);
+      return;
+    }
+    setAiLoading(true);
+    setAiError(null);
+    try {
+      const res = await fetch("/api/ai/fix", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message, customWords: customWords.filter((w) => w.length <= 60).slice(0, 100) }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || typeof data?.text !== "string") {
+        setAiError(
+          res.status === 401
+            ? "You're signed out. Sign in again to use AI."
+            : typeof data?.error === "string"
+              ? data.error
+              : "AI is busy right now. Please try again later.",
+        );
+        if (data?.code === "limit") setAiFix((f) => (f ? { ...f, remaining: 0 } : f));
+        return;
+      }
+      setAiFix({
+        id: data.id,
+        original: message.trim(),
+        text: data.text,
+        notes: typeof data.notes === "string" ? data.notes : "",
+        remaining: typeof data.remaining === "number" ? data.remaining : null,
+        rating: 0,
+      });
+    } catch {
+      setAiError("Couldn't reach the server. Check your connection and try again.");
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  function acceptAiFix() {
+    if (!aiFix) return;
+    if (
+      text.trim() !== aiFix.original &&
+      !window.confirm("Your message changed after this suggestion was written. Replace it with the suggestion?")
+    )
+      return;
+    pendingSelection.current = [aiFix.text.length, aiFix.text.length];
+    setSelected(null);
+    setText(aiFix.text);
+    setAiFix(null);
+    setAiError(null);
+  }
+
+  function dismissAiFix() {
+    setAiFix(null);
+    setAiError(null);
+  }
+
+  async function rateAiFix(rating: 1 | -1) {
+    if (!aiFix) return;
+    const { id, rating: before } = aiFix;
+    const set = (r: AiFix["rating"]) => setAiFix((f) => (f && f.id === id ? { ...f, rating: r } : f));
+    set(rating);
+    try {
+      const res = await fetch("/api/ai/rate", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id, rating }),
+      });
+      if (!res.ok) set(before);
+    } catch {
+      set(before);
+    }
+  }
+
+  // Bring a new suggestion into view (on phones the button is below the editor).
+  const aiFixId = aiFix?.id ?? null;
+  useEffect(() => {
+    if (aiFixId !== null) aiPanelRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [aiFixId]);
+
   const updateCursor = () => {
     const ta = taRef.current;
     if (ta) setCursor(ta.selectionStart);
@@ -373,6 +487,7 @@ export default function MessageChecker({ templates, categories, policyConfig, si
                 setText(e.target.value);
                 setSelected(null);
                 setCursor(e.target.selectionStart);
+                if (!aiFix) setAiError(null);
               }}
               onSelect={updateCursor}
               onClick={updateCursor}
@@ -403,6 +518,21 @@ export default function MessageChecker({ templates, categories, policyConfig, si
             </span>
           </div>
         </div>
+
+        {aiFix && (
+          <AiFixPanel
+            panelRef={aiPanelRef}
+            fix={aiFix}
+            error={aiError}
+            loading={aiLoading}
+            customWords={customWords}
+            policyConfig={policyConfig}
+            onAccept={acceptAiFix}
+            onRetry={() => requestAiFix(aiFix.original)}
+            onDismiss={dismissAiFix}
+            onRate={rateAiFix}
+          />
+        )}
 
         {/* Conversation breakdown */}
         {conversation && messages.length > 0 && (
@@ -506,14 +636,62 @@ export default function MessageChecker({ templates, categories, policyConfig, si
           <div className="min-w-0">
             <p className="font-semibold">{VERDICT[verdict].title}</p>
             <p className="text-sm text-neutral-500">{verdictSub}</p>
-            {counts.writing > 0 && (
-              <button
-                onClick={fixAllWriting}
-                className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm hover:bg-violet-700"
-              >
-                <WandIcon />
-                Fix all spelling &amp; grammar
-              </button>
+            {(counts.writing > 0 || showAi) && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {counts.writing > 0 && (
+                  <button
+                    onClick={fixAllWriting}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm hover:bg-violet-700"
+                  >
+                    <WandIcon />
+                    Fix all spelling &amp; grammar
+                  </button>
+                )}
+                {showAi &&
+                  (signedIn ? (
+                    <button
+                      onClick={() => requestAiFix(text)}
+                      disabled={aiLoading}
+                      aria-busy={aiLoading}
+                      title="Rewrites your message so it follows Fiverr's rules. Sends your message to an AI service."
+                      className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1 text-xs font-medium text-white shadow-sm hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-75"
+                    >
+                      {aiLoading ? (
+                        <>
+                          <SpinnerIcon />
+                          Fixing…
+                        </>
+                      ) : (
+                        <>
+                          <span aria-hidden>✨</span>
+                          Fix with AI
+                        </>
+                      )}
+                    </button>
+                  ) : (
+                    <Link
+                      href="/login?next=/"
+                      onClick={() => {
+                        // Bring the message back after signing in.
+                        try {
+                          sessionStorage.setItem(HANDOFF_KEY, text);
+                        } catch {}
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/30 dark:hover:bg-emerald-500/20"
+                    >
+                      <span aria-hidden>✨</span>
+                      Sign in to use AI
+                    </Link>
+                  ))}
+              </div>
+            )}
+            {showAi && signedIn && !aiFix && aiError && (
+              <p role="alert" className="mt-2 text-xs leading-5 text-red-600 dark:text-red-400">
+                {aiError}
+              </p>
+            )}
+            {showAi && signedIn && !aiFix && !aiError && (
+              <p className="mt-1.5 text-[11px] leading-4 text-neutral-500">Fix with AI sends your message to an AI service.</p>
             )}
           </div>
         </div>
@@ -732,6 +910,175 @@ function IssueItem({
   );
 }
 
+/** Text with the checker's policy findings highlighted (read-only). */
+function MarkedText({ text, customWords, policyConfig }: { text: string; customWords: string[]; policyConfig: PolicyConfig }) {
+  const { segments } = useMemo(() => analyzeMessage(text, customWords, policyConfig), [text, customWords, policyConfig]);
+  return (
+    <>
+      {segments.map((s, i) =>
+        s.finding ? (
+          <mark key={i} title={s.finding.label} className={`rounded-[3px] text-inherit ${TONE[s.finding.severity].mark}`}>
+            {s.text}
+          </mark>
+        ) : (
+          <Fragment key={i}>{s.text}</Fragment>
+        ),
+      )}
+    </>
+  );
+}
+
+function AiFixPanel({
+  panelRef,
+  fix,
+  error,
+  loading,
+  customWords,
+  policyConfig,
+  onAccept,
+  onRetry,
+  onDismiss,
+  onRate,
+}: {
+  panelRef: React.RefObject<HTMLDivElement | null>;
+  fix: AiFix;
+  error: string | null;
+  loading: boolean;
+  customWords: string[];
+  policyConfig: PolicyConfig;
+  onAccept: () => void;
+  onRetry: () => void;
+  onDismiss: () => void;
+  onRate: (rating: 1 | -1) => void;
+}) {
+  const { counts } = useMemo(() => analyzeMessage(fix.text, customWords, policyConfig), [fix.text, customWords, policyConfig]);
+  const serious = counts.high + counts.medium;
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+  return (
+    <div
+      ref={panelRef}
+      aria-label="AI suggestion"
+      role="region"
+      className="scroll-mt-4 overflow-hidden rounded-2xl border border-emerald-200 bg-white shadow-sm dark:border-emerald-500/30 dark:bg-neutral-900"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-neutral-200 px-4 py-2.5 dark:border-neutral-800">
+        <p className="flex items-center gap-2 text-sm font-semibold">
+          <span aria-hidden>✨</span>
+          AI suggestion
+        </p>
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-neutral-500">
+            {fix.remaining === null ? "No daily limit (admin)" : `Uses left today: ${fix.remaining}`}
+          </span>
+          <button
+            onClick={onDismiss}
+            aria-label="Close suggestion"
+            className="-mr-1.5 grid h-7 w-7 place-items-center rounded-md text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
+          >
+            <CloseIcon />
+          </button>
+        </div>
+      </div>
+
+      <div className="grid gap-3 p-4 sm:grid-cols-2">
+        <div className="min-w-0">
+          <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-neutral-500">Original</p>
+          <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-neutral-50 px-3.5 py-3 text-sm leading-6 text-neutral-600 dark:bg-neutral-800/60 dark:text-neutral-400">
+            <MarkedText text={fix.original} customWords={customWords} policyConfig={policyConfig} />
+          </div>
+        </div>
+        <div className="min-w-0">
+          <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-emerald-700 dark:text-emerald-400">Suggestion</p>
+          <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-emerald-50/60 px-3.5 py-3 text-sm leading-6 text-neutral-900 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-500/5 dark:text-neutral-100 dark:ring-emerald-500/25">
+            <MarkedText text={fix.text} customWords={customWords} policyConfig={policyConfig} />
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-2 px-4 pb-4">
+        {serious > 0 ? (
+          <p className="flex items-center gap-2 text-[13px] font-medium text-amber-700 dark:text-amber-400">
+            <AlertIcon />
+            {plural(serious, "issue")} still left. Fix {serious === 1 ? "it" : "them"} before sending.
+          </p>
+        ) : (
+          <p className="flex items-center gap-2 text-[13px] font-medium text-emerald-700 dark:text-emerald-400">
+            <CheckIcon />
+            {counts.low > 0
+              ? `No high or medium risks. ${plural(counts.low, "low-risk word")} left, usually fine.`
+              : "Passes the policy check."}
+          </p>
+        )}
+        {fix.notes && (
+          <div className="flex gap-2 rounded-lg bg-neutral-50 px-3 py-2 text-[13px] leading-5 text-neutral-700 dark:bg-neutral-800/60 dark:text-neutral-300">
+            <span className="mt-0.5 shrink-0 text-neutral-400">
+              <BulbIcon />
+            </span>
+            <span>{fix.notes}</span>
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-[13px] leading-5 text-red-700 dark:bg-red-500/10 dark:text-red-300">
+            {error}
+          </p>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 border-t border-neutral-200 px-4 py-3 dark:border-neutral-800">
+        <button
+          onClick={onAccept}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-medium text-white shadow-sm hover:bg-emerald-700"
+        >
+          <CheckIcon />
+          Accept
+        </button>
+        <button
+          onClick={onRetry}
+          disabled={loading}
+          aria-busy={loading}
+          className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-neutral-700 ring-1 ring-inset ring-neutral-200 hover:bg-neutral-50 disabled:cursor-wait disabled:opacity-60 dark:text-neutral-200 dark:ring-neutral-700 dark:hover:bg-neutral-800"
+        >
+          {loading ? <SpinnerIcon /> : <RetryIcon />}
+          {loading ? "Trying…" : "Try again"}
+        </button>
+        <button
+          onClick={onDismiss}
+          className="rounded-lg px-3 py-2 text-sm text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
+        >
+          Dismiss
+        </button>
+        <div className="ml-auto flex items-center gap-1">
+          <span className="mr-1 text-xs text-neutral-500">{fix.rating ? "Thanks!" : "Helpful?"}</span>
+          {([
+            [1, "👍", "Good suggestion"],
+            [-1, "👎", "Bad suggestion"],
+          ] as const).map(([value, emoji, label]) => (
+            <button
+              key={value}
+              onClick={() => onRate(value)}
+              aria-label={label}
+              aria-pressed={fix.rating === value}
+              title={label}
+              className={`grid h-8 w-8 place-items-center rounded-lg text-base transition ${
+                fix.rating === value
+                  ? "bg-emerald-100 ring-1 ring-inset ring-emerald-300 dark:bg-emerald-500/20 dark:ring-emerald-500/40"
+                  : "grayscale hover:bg-neutral-100 hover:grayscale-0 dark:hover:bg-neutral-800"
+              }`}
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <p className="border-t border-neutral-200 bg-neutral-50/60 px-4 py-2 text-[11px] leading-4 text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950/30">
+        Your message is sent to an AI service to write this suggestion.
+      </p>
+    </div>
+  );
+}
+
 function ScoreRing({ score, color }: { score: number; color: string }) {
   const r = 26;
   const c = 2 * Math.PI * r;
@@ -845,3 +1192,11 @@ const WandIcon = () => I(<><path d="m15 4 5 5L9 20l-5-5z" /><path d="M14 6l4 4" 
 const TemplateIcon = () => I(<><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M7 8h10M7 12h10M7 16h6" /></>, 14);
 const CloseIcon = () => I(<path d="M18 6 6 18M6 6l12 12" />);
 const CheckCircleIcon = () => I(<><circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" /></>, 20);
+const AlertIcon = () => I(<><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><path d="M12 9v4M12 17h.01" /></>, 14);
+const RetryIcon = () => I(<><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" /><path d="M3 21v-5h5" /></>, 14);
+const SpinnerIcon = () => (
+  <svg width={12} height={12} viewBox="0 0 24 24" fill="none" className="animate-spin" aria-hidden>
+    <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" opacity="0.25" />
+    <path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+  </svg>
+);

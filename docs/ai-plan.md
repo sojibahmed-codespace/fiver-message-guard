@@ -47,15 +47,15 @@ Settings (existing `settings` table), key `ai`: `{ enabled, perUserDailyLimit (2
 - [ ] Add `AI_PROVIDER=gemini`, `AI_API_KEY`, `AI_MODEL` to `.env.local` (local) and to Vercel env vars
 
 ## Phase 1: AI core + "Fix with AI"
-- [ ] `src/lib/ai/provider.ts`: `generate({ system, prompt, json })` for Gemini and OpenAI-compatible APIs, with timeout and clear errors (server-only)
-- [ ] `src/lib/ai/config.ts`: read env + `ai` settings; `isAiAvailable()`
-- [ ] `src/lib/ai/prompts.ts`: build the system prompt from rules, custom rules, style guide, approved examples
-- [ ] `src/lib/ai/limits.ts`: per-user and site-wide daily limits using `ai_usage` (admins skip the per-user limit)
-- [ ] DB: add `ai_logs` and `ai_usage`
-- [ ] `POST /api/ai/fix`: requires sign-in (401 otherwise); input `{ message }` (zod, max ~4000 chars) → rewrite → re-check with `analyzeMessage()` → retry once if needed → log → return `{ id, text, issuesLeft }`
-- [ ] Checker UI: "✨ Fix with AI" button next to "Fix all" (only when there are issues and AI is available). Signed out → "Sign in to use AI" link to `/login?next=/`
-- [ ] Result panel: original vs suggestion, Accept / Try again / Dismiss, privacy note, friendly errors ("AI is busy, try again later", "Daily limit reached")
-- [ ] `POST /api/ai/rate`: `{ id, rating }` → 👍 / 👎 saved to `ai_logs` (only the user who made the request can rate it)
+- [x] `src/lib/ai/provider.ts`: `generate({ system, prompt, json })` for Gemini and OpenAI-compatible APIs, with timeout and clear errors (server-only)
+- [x] `src/lib/ai/config.ts`: read env + `ai` settings; `isAiAvailable()`
+- [x] `src/lib/ai/prompts.ts`: build the system prompt from rules, custom rules, style guide, approved examples
+- [x] `src/lib/ai/limits.ts`: per-user and site-wide daily limits using `ai_usage` (admins skip the per-user limit)
+- [x] DB: add `ai_logs` and `ai_usage`
+- [x] `POST /api/ai/fix`: requires sign-in (401 otherwise); input `{ message }` (zod, max ~4000 chars) → rewrite → re-check with `analyzeMessage()` → retry once if needed → log → return `{ id, text, issuesLeft }`
+- [x] Checker UI: "✨ Fix with AI" button next to "Fix all" (only when there are issues and AI is available). Signed out → "Sign in to use AI" link to `/login?next=/`
+- [x] Result panel: original vs suggestion, Accept / Try again / Dismiss, privacy note, friendly errors ("AI is busy, try again later", "Daily limit reached")
+- [x] `POST /api/ai/rate`: `{ id, rating }` → 👍 / 👎 saved to `ai_logs` (only the user who made the request can rate it)
 
 ## Phase 2: Reply assistant
 - [ ] `POST /api/ai/reply`: requires sign-in; input `{ buyerMessage, intent, tone, length, details? }`

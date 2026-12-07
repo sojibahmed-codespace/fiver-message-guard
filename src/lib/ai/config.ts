@@ -1,0 +1,101 @@
+import "server-only";
+import { eq } from "drizzle-orm";
+import { z } from "zod";
+import { getDb, schema } from "@/db";
+
+/* ------------------------------------------------------------------ */
+/* Environment (secrets: server only, never sent to the browser)       */
+/* ------------------------------------------------------------------ */
+
+export type AiProvider = "gemini" | "openai-compatible";
+
+export interface AiEnv {
+  provider: AiProvider;
+  apiKey: string;
+  model: string;
+  /** Only for "openai-compatible", without a trailing slash. */
+  baseUrl: string;
+}
+
+/**
+ * Used when AI_MODEL is empty. "openai-compatible" has no default: set AI_MODEL.
+ * Flash-Lite is fast (about 1s) and doesn't "think" first, which suits short rewrites. The
+ * "-latest" alias keeps working when Google retires a model version.
+ */
+export const DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest";
+
+let warned = false;
+function warnOnce(message: string) {
+  if (warned) return;
+  warned = true;
+  console.warn(`AI is off: ${message}`);
+}
+
+/** The AI provider settings from the environment, or null when AI is not (fully) configured. */
+export function getAiEnv(): AiEnv | null {
+  const apiKey = process.env.AI_API_KEY?.trim();
+  if (!apiKey) return null;
+
+  const provider = (process.env.AI_PROVIDER?.trim() || "gemini").toLowerCase();
+  if (provider !== "gemini" && provider !== "openai-compatible") {
+    warnOnce(`AI_PROVIDER must be "gemini" or "openai-compatible".`);
+    return null;
+  }
+
+  const model = (process.env.AI_MODEL?.trim() || (provider === "gemini" ? DEFAULT_GEMINI_MODEL : "")).replace(/^models\//, "");
+  const baseUrl = (process.env.AI_BASE_URL?.trim() ?? "").replace(/\/+$/, "");
+  if (provider === "openai-compatible" && (!model || !baseUrl)) {
+    warnOnce("AI_PROVIDER=openai-compatible needs AI_MODEL and AI_BASE_URL.");
+    return null;
+  }
+  return { provider, apiKey, model, baseUrl };
+}
+
+/* ------------------------------------------------------------------ */
+/* Admin settings (settings table, key "ai")                           */
+/* ------------------------------------------------------------------ */
+
+export interface AiSettings {
+  enabled: boolean;
+  /** AI requests per user per day (UTC). Admins have no per-user limit. */
+  perUserDailyLimit: number;
+  /** AI requests for the whole site per day (UTC). Protects the free quota. */
+  siteDailyLimit: number;
+  /** Extra writing instructions from the site owner, added to every prompt. */
+  styleGuide: string;
+  /** How many approved examples to include in a prompt. */
+  maxExamples: number;
+}
+
+export const DEFAULT_AI_SETTINGS: AiSettings = {
+  enabled: true,
+  perUserDailyLimit: 20,
+  siteDailyLimit: 500,
+  styleGuide: "",
+  maxExamples: 5,
+};
+
+const d = DEFAULT_AI_SETTINGS;
+
+/** Each field falls back to its default when missing or invalid. */
+export const aiSettingsSchema = z
+  .object({
+    enabled: z.boolean().catch(d.enabled),
+    perUserDailyLimit: z.number().int().min(0).max(100_000).catch(d.perUserDailyLimit),
+    siteDailyLimit: z.number().int().min(0).max(1_000_000).catch(d.siteDailyLimit),
+    styleGuide: z.string().max(4000).catch(d.styleGuide),
+    maxExamples: z.number().int().min(0).max(20).catch(d.maxExamples),
+  })
+  .catch(d);
+
+export async function getAiSettings(): Promise<AiSettings> {
+  const db = await getDb();
+  const [row] = await db.select().from(schema.settings).where(eq(schema.settings.key, "ai"));
+  return aiSettingsSchema.parse(row?.value ?? {});
+}
+
+/** True when an API key is configured and AI is turned on in the admin settings. */
+export async function isAiAvailable(): Promise<boolean> {
+  if (!getAiEnv()) return false;
+  return (await getAiSettings()).enabled;
+}

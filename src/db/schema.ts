@@ -1,4 +1,4 @@
-import { boolean, integer, jsonb, pgTable, serial, text, timestamp } from "drizzle-orm/pg-core";
+import { boolean, date, integer, jsonb, pgTable, primaryKey, serial, smallint, text, timestamp } from "drizzle-orm/pg-core";
 
 export type Role = "admin" | "user";
 
@@ -58,6 +58,42 @@ export const settings = pgTable("settings", {
   value: jsonb("value").notNull(),
 });
 
+export type AiKind = "fix" | "reply" | "template";
+export type AiLogStatus = "new" | "approved" | "rejected";
+
+/** Every AI request and its answer. Approved entries become few-shot examples for later prompts. */
+export const aiLogs = pgTable("ai_logs", {
+  id: serial("id").primaryKey(),
+  /** Null once the user's account is deleted; the log stays for training. */
+  userId: integer("user_id").references(() => users.id, { onDelete: "set null" }),
+  kind: text("kind").$type<AiKind>().notNull(),
+  input: text("input").notNull(),
+  /** Extra request details (intent, tone, ...). */
+  context: jsonb("context").$type<Record<string, unknown>>().notNull().default({}),
+  output: text("output").notNull(),
+  /** True when the output had no high or medium issues left. */
+  passedCheck: boolean("passed_check").notNull().default(false),
+  /** 1 = thumbs up, -1 = thumbs down, null = not rated. */
+  rating: smallint("rating"),
+  status: text("status").$type<AiLogStatus>().notNull().default("new"),
+  /** Admin-edited version of the output; wins over output when used as an example. */
+  corrected: text("corrected"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** AI requests per user per day (UTC), for the daily limits. */
+export const aiUsage = pgTable(
+  "ai_usage",
+  {
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    day: date("day").notNull(),
+    count: integer("count").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.day] })],
+);
+
 /** SQL that creates the tables above. Safe to run repeatedly. */
 export const SCHEMA_SQL = [
   // The old admin-only accounts table, replaced by "users". Removes every old admin account.
@@ -107,10 +143,32 @@ export const SCHEMA_SQL = [
     key text PRIMARY KEY,
     value jsonb NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS ai_logs (
+    id serial PRIMARY KEY,
+    user_id integer REFERENCES users(id) ON DELETE SET NULL,
+    kind text NOT NULL CHECK (kind IN ('fix', 'reply', 'template')),
+    input text NOT NULL,
+    context jsonb NOT NULL DEFAULT '{}'::jsonb,
+    output text NOT NULL,
+    passed_check boolean NOT NULL DEFAULT false,
+    rating smallint CHECK (rating IN (1, -1)),
+    status text NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'approved', 'rejected')),
+    corrected text,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS ai_logs_user_id_idx ON ai_logs (user_id)`,
+  `CREATE INDEX IF NOT EXISTS ai_logs_kind_status_idx ON ai_logs (kind, status, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS ai_usage (
+    user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    day date NOT NULL,
+    count integer NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, day)
+  )`,
+  `CREATE INDEX IF NOT EXISTS ai_usage_day_idx ON ai_usage (day)`,
   // On Supabase, tables in the public schema are reachable through the Data API with the
   // public (publishable) key. Row Level Security with no policies blocks that access; the
   // app itself connects as the table owner through DATABASE_URL and is not affected.
-  ...["users", "categories", "templates", "custom_rules", "dictionary_words", "settings"].map(
+  ...["users", "categories", "templates", "custom_rules", "dictionary_words", "settings", "ai_logs", "ai_usage"].map(
     (t) => `ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`,
   ),
 ];
