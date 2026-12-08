@@ -4,7 +4,7 @@ import { z } from "zod";
 import { analyzeMessage, type Finding, type PolicyConfig } from "@/lib/analyzer";
 import { SPLIT_WORD_RULE_ID } from "@/lib/rules";
 import { buildRetryPrompt, type Prompt } from "./prompts";
-import { AI_TIMEOUT_MS, AiError, generate } from "./provider";
+import { AI_TIMEOUT_MS, AiError, generate, type AiCredentials } from "./provider";
 import { addCall, emptyUsage, type CallUsage } from "./usage";
 
 /**
@@ -34,6 +34,8 @@ export type CheckedAnswer<T extends AiText = AiText> = T & {
 };
 
 export interface CheckedOptions<T extends AiText = AiText> {
+  /** Which key and model to use: the site's, or the user's own (see withAi in access.ts). */
+  creds: AiCredentials;
   policy: PolicyConfig;
   customWords?: string[];
   temperature?: number;
@@ -56,7 +58,7 @@ export async function generateChecked<T extends AiText = AiText>(prompt: Prompt,
   const parse = opts.parse ?? (parseAiOutput as unknown as (raw: string) => T);
   let usage = emptyUsage();
   const attempt = async (p: Prompt, timeoutMs: number) => {
-    const res = await generate({
+    const res = await generate(opts.creds, {
       ...p,
       json: true,
       timeoutMs,
@@ -194,15 +196,17 @@ export async function parseBody<T extends z.ZodTypeAny>(
   return { ok: true, data: parsed.data };
 }
 
-export function limitResponse(reason: "user_limit" | "site_limit", what: string) {
-  return fail(
-    429,
-    "limit",
-    reason === "user_limit"
-      ? `You've used all your ${what} for today. More tomorrow!`
-      : "AI has reached its daily limit for the whole site. Please try again tomorrow.",
-    { remaining: 0 },
-  );
+/** The friendly message when a daily limit is reached; `canAddKey`: the user could add their own key instead. */
+export function limitMessage(reason: "user_limit" | "site_limit" | "key_cap", what: string, canAddKey = false): string {
+  if (reason === "key_cap") return "You've reached today's safety limit for requests with your own key. More tomorrow!";
+  if (canAddKey) return "Daily limit reached. Add your own free Gemini key for unlimited use.";
+  return reason === "user_limit"
+    ? `You've used all your ${what} for today. More tomorrow!`
+    : "AI has reached its daily limit for the whole site. Please try again tomorrow.";
+}
+
+export function limitResponse(reason: "user_limit" | "site_limit" | "key_cap", what: string, canAddKey = false) {
+  return fail(429, "limit", limitMessage(reason, what, canAddKey), { remaining: 0, addKey: canAddKey });
 }
 
 export function logAiError(label: string, err: unknown) {
@@ -217,7 +221,7 @@ export function aiErrorInfo(label: string, err: unknown): { status: number; code
   const code = err instanceof AiError ? err.code : "provider_error";
   if (code === "not_configured") return { status: 403, code: "disabled", error: "AI is not available right now." };
   if (code === "timeout") return { status: 503, code: "busy", error: "AI took too long to answer. Please try again." };
-  if (code === "rate_limited") return { status: 503, code: "busy", error: "AI is busy right now. Please try again in a minute." };
+  if (code === "quota") return { status: 503, code: "busy", error: "AI is busy right now. Please try again in a minute." };
   return { status: 503, code: "busy", error: "AI is busy right now. Please try again later." };
 }
 

@@ -114,6 +114,26 @@ Settings (existing `settings` table), key `ai`: `{ enabled, perUserDailyLimit (2
 - [x] The checker's draft and history survive a refresh; Clear starts a new history
 - [x] `/reply`: each reply (and your edits) kept as versions; a new buyer message starts a new history
 
+## Phase 3.5: Bring your own API key
+Users can add their OWN AI key (Gemini by default), so they aren't limited by the site's shared free quota.
+
+Decisions:
+- **Storage:** table `user_ai_keys` (one row per user, deleted with the user). The key is encrypted with AES-256-GCM (`AI_KEYS_SECRET`, base64 of 32 bytes, random 12-byte IV per save); only `key_last4` is stored readable. Only `src/lib/ai/keys.ts` decrypts. The key is never sent back to the browser and never appears in logs, errors or exports.
+- **No secret, no feature:** if `AI_KEYS_SECRET` is missing or invalid, users see nothing and the admin sees a warning.
+- **Which key is used:** `resolveAi(user)` → the user's key when they have one, it's turned on and the admin allows user keys; otherwise the site key. With "require user keys" on, the site key is only for admins.
+- **Limits:** own-key requests skip the per-user and site daily limits, but count toward a per-user safety cap (`userKeySafetyCap`, default 1000 a day, `ai_usage.user_key_count`).
+- **Failures:** errors are classified (`invalid_key`, `quota`, `timeout`, `provider_error`). When the user's key fails and "Use the site AI when my key fails" is on, the request is retried once with the site key (normal limits apply). Otherwise a clear message: "Your API key was rejected. Check it in your account." / "Your key's free limit is used up for now."
+- **Tracking:** `ai_logs.key_source` and `ai_errors.key_source` (`site` | `user`). The admin "AI usage" page only counts the site key against the site's free tier.
+
+- [x] Docs: this section, the CLAUDE.md rule, `AI_KEYS_SECRET` in `.env.example`
+- [x] DB: `user_ai_keys` (+ RLS), `key_source` on `ai_logs` and `ai_errors`, `user_key_count` on `ai_usage`
+- [x] `src/lib/ai/keys.ts`: encrypt/decrypt, `saveUserKey`, `removeUserKey`, `getMaskedUserKey`, `resolveAi`
+- [x] `provider.ts`: `generate(credentials, opts)`, `listModels(credentials)`, error classes; every caller updated
+- [x] Polish, reply and template draft use `resolveAi`; safety cap; `last_used_at` / `last_error`; fallback to the site key; `key_source` logged
+- [x] Account page "Your AI key" card: guide, provider, show/hide key, Test (lists models, ~10 a minute) → Save, status, model picker, switches, Replace / Remove, usage today and this month, privacy line
+- [x] AI buttons show "Your key" or "Site AI · N left"; at the site limit without a key: link to add one
+- [x] Admin AI settings: allow user keys, require user keys, safety cap, number of users with a key, warning when `AI_KEYS_SECRET` is missing
+
 ## Phase 4: our own trained model (after ~500–1,000 approved examples)
 - [ ] `training/classifier.ipynb`: Google Colab notebook (free GPU). Loads the exported JSONL, fine-tunes a small text classifier (safe / risky + category), exports quantized ONNX
 - [ ] `training/README.md`: step-by-step for the owner

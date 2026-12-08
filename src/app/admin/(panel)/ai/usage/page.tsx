@@ -124,7 +124,7 @@ export default async function AiUsagePage() {
           {u.lastFailure && (
             <p className="mt-3 border-t border-neutral-200 pt-3 text-xs leading-5 text-neutral-500 dark:border-neutral-800">
               Last failed call: <LocalTime iso={u.lastFailure.at.toISOString()} mode="datetime" />,{" "}
-              {u.lastFailure.code === "rate_limited" ? "rate limit" : u.lastFailure.code === "timeout" ? "timeout" : "provider error"}.
+              {u.lastFailure.code === "quota" || u.lastFailure.code === "rate_limited" ? "rate limit" : u.lastFailure.code === "invalid_key" ? "key rejected" : u.lastFailure.code === "timeout" ? "timeout" : "provider error"}.
               <span className="mt-0.5 line-clamp-2 block break-words font-mono text-[11px]">{u.lastFailure.message}</span>
             </p>
           )}

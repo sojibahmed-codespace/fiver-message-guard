@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { buttonCls, inputCls } from "@/components/admin/styles";
+import { AiKeyBadge, statusAfterAnswer, useAiStatus } from "@/components/AiShared";
 import { draftTemplate } from "../../ai-actions";
 
 export type Draft = { title: string; description: string; body: string; notes: string; issuesLeft: number };
@@ -24,6 +25,8 @@ export default function AiDraftBox({
   const [description, setDescription] = useState("");
   const [error, setError] = useState("");
   const [pending, start] = useTransition();
+  // "Your key" / "Site AI": an admin's own key is used for drafts too.
+  const [status, setStatus] = useAiStatus(true);
 
   function write() {
     setError("");
@@ -31,6 +34,8 @@ export default function AiDraftBox({
       try {
         const r = await draftTemplate({ description, categoryId });
         if (!r.ok) return setError(r.error);
+        setStatus((st) => statusAfterAnswer(st, { keySource: r.keySource, remaining: null }));
+        if (r.fellBack) setError("Your own key didn't work, so the site AI wrote this draft. Check your key on your account page.");
         if (onDraft(r)) setDescription("");
       } catch {
         setError("Something went wrong. Please try again.");
@@ -84,6 +89,7 @@ export default function AiDraftBox({
         <button type="button" onClick={write} disabled={pending || description.trim().length < 8} className={buttonCls("primary")}>
           {pending ? "Writing…" : "✨ Write draft"}
         </button>
+        <AiKeyBadge status={status} />
         <span className="text-xs text-neutral-500">Your description is sent to an AI service.</span>
       </div>
     </div>

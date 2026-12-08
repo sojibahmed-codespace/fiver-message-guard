@@ -16,7 +16,14 @@ export const AI_SETTINGS_LIMITS = {
   freeRpm: { min: 1, max: 100_000 },
   freeRpd: { min: 1, max: 10_000_000 },
   freeTpm: { min: 1, max: 100_000_000 },
+  userKeySafetyCap: { min: 1, max: 100_000 },
 } as const;
+
+/** A user's own AI key: 20–200 characters, no spaces. */
+export const USER_KEY_LENGTH = { min: 20, max: 200 } as const;
+
+/** Where the account page's "Your AI key" card is. */
+export const AI_KEY_ANCHOR = "/account#ai-key";
 
 /** What the seller wants to say. Ids are stored in ai_logs.context, so don't rename them. */
 export const REPLY_INTENTS = [
@@ -51,3 +58,17 @@ const ids = <T extends readonly { id: string }[]>(list: T) =>
 export const REPLY_INTENT_IDS = ids(REPLY_INTENTS);
 export const REPLY_TONE_IDS = ids(REPLY_TONES);
 export const REPLY_LENGTH_IDS = ids(REPLY_LENGTHS);
+
+/** What the AI buttons show for a signed-in user (badge "Your key" / "Site AI · N left"). Never contains a key. */
+export interface AiUserStatus {
+  /** AI can work for this user right now (their key, or the site key). */
+  available: boolean;
+  /** Which key their next request uses; null when not available. */
+  source: "site" | "user" | null;
+  /** Site AI uses left today; null = no per-user limit (admins) or their own key. */
+  remaining: number | null;
+  /** They may add their own key on the account page. */
+  canAddKey: boolean;
+  /** The site AI isn't for them ("require own keys"): they need their own key. */
+  keyRequired: boolean;
+}

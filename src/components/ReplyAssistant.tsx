@@ -6,17 +6,19 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { PolicyConfig } from "@/lib/analyzer";
 import {
+  AI_KEY_ANCHOR,
   AI_MAX_DETAILS,
   AI_MAX_MESSAGE,
   REPLY_INTENTS,
   REPLY_LENGTHS,
   REPLY_TONES,
+  type AiUserStatus,
   type ReplyIntent,
   type ReplyLength,
   type ReplyTone,
 } from "@/lib/ai/constants";
 import { handOff } from "@/lib/handoff";
-import { PolicyStatus, RatingButtons, rateAiAnswer } from "@/components/AiShared";
+import { AddKeyLink, AiKeyBadge, PolicyStatus, RatingButtons, rateAiAnswer, statusAfterAnswer } from "@/components/AiShared";
 import { replaceTextareaValue, useVersionHistory, type Version } from "@/hooks/useVersionHistory";
 import { UndoToast, VersionsButton, useUndoShortcut } from "@/components/VersionHistory";
 
@@ -32,11 +34,11 @@ const VERSIONS_KEY = "fmg-reply-versions";
 const REPLY_TEXT_KEY = "fmg-reply-text";
 
 interface Props {
-  /** An AI key is configured and AI is turned on. */
+  /** AI is turned on, and the site key is configured or users can add their own. */
   aiAvailable: boolean;
   signedIn: boolean;
-  /** Uses left today; null = no daily limit (admins) or signed out. */
-  initialRemaining: number | null;
+  /** Which key AI uses for this user and the uses left; null when signed out. */
+  initialStatus: AiUserStatus | null;
   policyConfig: PolicyConfig;
 }
 
@@ -54,7 +56,7 @@ const FIELD =
   "w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-3 text-[15px] leading-6 outline-none transition placeholder:text-neutral-400 focus:border-emerald-500 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 dark:border-neutral-700 dark:bg-neutral-950 dark:focus:bg-neutral-950";
 const LABEL = "mb-2 block text-sm font-medium";
 
-export default function ReplyAssistant({ aiAvailable, signedIn, initialRemaining, policyConfig }: Props) {
+export default function ReplyAssistant({ aiAvailable, signedIn, initialStatus, policyConfig }: Props) {
   const router = useRouter();
   const [buyerMessage, setBuyerMessage] = useState("");
   const [intent, setIntent] = useState<ReplyIntent>("answer");
@@ -62,9 +64,12 @@ export default function ReplyAssistant({ aiAvailable, signedIn, initialRemaining
   const [length, setLength] = useState<ReplyLength>("short");
   const [details, setDetails] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<{ text: string; at: "form" | "reply" } | null>(null);
+  /** link: the error links to the account page ("add" your own key, or "check" it). */
+  const [error, setError] = useState<{ text: string; at: "form" | "reply"; link?: "add" | "check" | null } | null>(null);
   const [reply, setReply] = useState<Reply | null>(null);
-  const [remaining, setRemaining] = useState<number | null>(initialRemaining);
+  const [status, setStatus] = useState<AiUserStatus | null>(initialStatus);
+  /** The last reply was written by the site AI because the user's own key failed. */
+  const [fellBack, setFellBack] = useState(false);
   const [copied, setCopied] = useState(false);
   const prefsLoaded = useRef(false);
   const resultRef = useRef<HTMLDivElement>(null);
@@ -177,9 +182,10 @@ export default function ReplyAssistant({ aiAvailable, signedIn, initialRemaining
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || typeof data?.text !== "string") {
-        if (data?.code === "limit") setRemaining(0);
+        if (data?.code === "limit") setStatus((s) => (s && s.source === "site" ? { ...s, remaining: 0 } : s));
         setError({
           at,
+          link: data?.addKey ? "add" : data?.code === "invalid_key" || data?.code === "quota" ? "check" : null,
           text:
             res.status === 401
               ? "You're signed out. Sign in again to use AI."
@@ -202,7 +208,8 @@ export default function ReplyAssistant({ aiAvailable, signedIn, initialRemaining
         buyerWarning: Array.isArray(data.buyerWarning) && data.buyerWarning.length ? data.buyerWarning : null,
         rating: 0,
       });
-      setRemaining(typeof data.remaining === "number" ? data.remaining : null);
+      setStatus((s) => statusAfterAnswer(s, data) ?? s);
+      setFellBack(data.fellBack === true);
       setCopied(false);
     } catch {
       setError({ at, text: "Couldn't reach the server. Check your connection and try again." });
@@ -242,7 +249,19 @@ export default function ReplyAssistant({ aiAvailable, signedIn, initialRemaining
     } catch {}
   }
 
-  const usesLeft = remaining === null ? "No daily limit (admin)" : `Uses left today: ${remaining}`;
+  const errorText = (e: NonNullable<typeof error>) => (
+    <>
+      {e.text}
+      {e.link && (
+        <>
+          {" "}
+          <AddKeyLink>{e.link === "add" ? "Add your key" : "Open your account"}</AddKeyLink>
+        </>
+      )}
+    </>
+  );
+  // Signed in, but the site AI isn't for this user and they have no working key of their own.
+  const needsKey = signedIn && status !== null && !status.available;
 
   return (
     <div className="grid items-start gap-4 lg:grid-cols-2 lg:gap-6">
@@ -318,7 +337,19 @@ export default function ReplyAssistant({ aiAvailable, signedIn, initialRemaining
 
           <div className="flex flex-col gap-2 border-t border-neutral-200 pt-4 dark:border-neutral-800">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              {signedIn ? (
+              {needsKey ? (
+                status.canAddKey ? (
+                  <Link
+                    href={AI_KEY_ANCHOR}
+                    className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-emerald-700"
+                  >
+                    <span aria-hidden>✨</span>
+                    Add your own key to use AI
+                  </Link>
+                ) : (
+                  <span className="text-sm text-neutral-500">AI is not available right now.</span>
+                )
+              ) : signedIn ? (
                 <button
                   type="submit"
                   disabled={loading}
@@ -338,11 +369,11 @@ export default function ReplyAssistant({ aiAvailable, signedIn, initialRemaining
                   Sign in to use AI
                 </Link>
               )}
-              {signedIn && <span className="text-xs text-neutral-500">{usesLeft}</span>}
+              {signedIn && <AiKeyBadge status={status} />}
             </div>
             {error?.at === "form" ? (
               <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-[13px] leading-5 text-red-700 dark:bg-red-500/10 dark:text-red-300">
-                {error.text}
+                {errorText(error)}
               </p>
             ) : (
               <p className="text-[11px] leading-4 text-neutral-500">
@@ -386,7 +417,7 @@ export default function ReplyAssistant({ aiAvailable, signedIn, initialRemaining
                 Your reply
               </label>
               <span className="flex items-center gap-2">
-                <span className="text-xs text-neutral-500">{usesLeft}</span>
+                <AiKeyBadge status={status} />
                 {versions.length > 1 && <VersionsButton count={versions.length} onClick={() => setShowVersions(true)} className="-mr-1.5" />}
               </span>
             </div>
@@ -411,9 +442,14 @@ export default function ReplyAssistant({ aiAvailable, signedIn, initialRemaining
                   <span>{reply.notes}</span>
                 </div>
               )}
+              {fellBack && (
+                <p className="rounded-lg bg-amber-50 px-3 py-2 text-[13px] leading-5 text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+                  Your own key didn&apos;t work, so the site AI wrote this. <AddKeyLink>Check your key</AddKeyLink>
+                </p>
+              )}
               {error?.at === "reply" && (
                 <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-[13px] leading-5 text-red-700 dark:bg-red-500/10 dark:text-red-300">
-                  {error.text}
+                  {errorText(error)}
                 </p>
               )}
             </div>

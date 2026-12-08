@@ -4,6 +4,7 @@ import { unstable_cache } from "next/cache";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { CACHE_SECONDS, TAG } from "@/lib/cache-tags";
+import type { AiCredentials } from "./provider";
 
 /* ------------------------------------------------------------------ */
 /* Environment (secrets: server only, never sent to the browser)       */
@@ -79,6 +80,13 @@ export interface AiSettings {
   freeRpd: number;
   /** Tokens per minute. */
   freeTpm: number;
+  /* Bring your own key (Phase 3.5) */
+  /** Users may add their own AI key on their account page. */
+  allowUserKeys: boolean;
+  /** The site key is only for admins; other users need their own key. */
+  requireUserKeys: boolean;
+  /** Safety cap: requests per user per day (UTC) with their own key. */
+  userKeySafetyCap: number;
 }
 
 const STYLE_PART = `Style:
@@ -138,6 +146,9 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   freeRpm: 15,
   freeRpd: 1000,
   freeTpm: 250_000,
+  allowUserKeys: true,
+  requireUserKeys: false,
+  userKeySafetyCap: 1000,
 };
 
 const d = DEFAULT_AI_SETTINGS;
@@ -154,6 +165,9 @@ export const aiSettingsSchema = z
     freeRpm: z.number().int().min(1).max(1_000_000).catch(d.freeRpm),
     freeRpd: z.number().int().min(1).max(100_000_000).catch(d.freeRpd),
     freeTpm: z.number().int().min(1).max(1_000_000_000).catch(d.freeTpm),
+    allowUserKeys: z.boolean().catch(d.allowUserKeys),
+    requireUserKeys: z.boolean().catch(d.requireUserKeys),
+    userKeySafetyCap: z.number().int().min(1).max(1_000_000).catch(d.userKeySafetyCap),
   })
   .catch(d);
 
@@ -184,8 +198,34 @@ export function getAiStatus(): { keySet: boolean; ready: boolean; provider: stri
   };
 }
 
-/** True when an API key is configured and AI is turned on in the admin settings. */
+/** The site's own AI key and model (from the environment), or null when it isn't configured. */
+export function getSiteCredentials(): AiCredentials | null {
+  const env = getAiEnv();
+  return env ? { ...env, source: "site" } : null;
+}
+
+/**
+ * True when users may add their own key: the admin allows it and AI_KEYS_SECRET is a valid
+ * 32-byte base64 value. Doesn't decrypt anything (that is only done in keys.ts).
+ */
+export function userKeysSecretStatus(): "ok" | "missing" | "invalid" {
+  const raw = process.env.AI_KEYS_SECRET?.trim();
+  if (!raw) return "missing";
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) return "invalid";
+  return Buffer.from(raw, "base64").length === 32 ? "ok" : "invalid";
+}
+
+export function userKeysEnabled(settings: AiSettings): boolean {
+  return settings.allowUserKeys && userKeysSecretStatus() === "ok";
+}
+
+/**
+ * True when AI may work for someone on this site: AI is turned on, and the site key is
+ * configured or users can bring their own. Whether it works for a given user is decided
+ * per request (resolveAi in keys.ts).
+ */
 export async function isAiAvailable(): Promise<boolean> {
-  if (!getAiEnv()) return false;
-  return (await getAiSettings()).enabled;
+  const settings = await getAiSettings();
+  if (!settings.enabled) return false;
+  return !!getAiEnv() || userKeysEnabled(settings);
 }

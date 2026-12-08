@@ -1,5 +1,6 @@
 import { PageHeader, cardCls } from "@/components/admin/styles";
-import { DEFAULT_STYLE_GUIDE, getAiSettings, getAiStatus, isOldDefaultStyleGuide } from "@/lib/ai/config";
+import { DEFAULT_STYLE_GUIDE, getAiSettings, getAiStatus, isOldDefaultStyleGuide, userKeysSecretStatus } from "@/lib/ai/config";
+import { countUsersWithKeys } from "@/lib/ai/keys";
 import { getSiteUsageToday } from "@/lib/ai/admin";
 import AiSettingsForm from "./AiSettingsForm";
 import StyleGuideUpdate from "./StyleGuideUpdate";
@@ -8,7 +9,7 @@ import TestConnection from "./TestConnection";
 export const dynamic = "force-dynamic";
 
 export default async function AiSettingsAdmin() {
-  const [settings, used] = await Promise.all([getAiSettings(), getSiteUsageToday()]);
+  const [settings, used, usersWithKeys] = await Promise.all([getAiSettings(), getSiteUsageToday(), countUsersWithKeys()]);
   const status = getAiStatus();
   const pct = Math.min(100, Math.round((used / Math.max(1, settings.siteDailyLimit)) * 100));
   const live = status.ready && settings.enabled;
@@ -79,7 +80,7 @@ export default async function AiSettingsAdmin() {
 
       <StyleGuideUpdate outdated={isOldDefaultStyleGuide(settings.styleGuide)} newDefault={DEFAULT_STYLE_GUIDE} />
       {/* Keyed on the style guide so the textarea shows the new text after an update. */}
-      <AiSettingsForm key={settings.styleGuide} settings={settings} />
+      <AiSettingsForm key={settings.styleGuide} settings={settings} keysSecret={userKeysSecretStatus()} usersWithKeys={usersWithKeys} />
     </>
   );
 }

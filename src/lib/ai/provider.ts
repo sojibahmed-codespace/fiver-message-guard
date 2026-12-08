@@ -1,5 +1,6 @@
 import "server-only";
-import { getAiEnv, type AiEnv } from "./config";
+import type { KeySource } from "@/db/schema";
+import type { AiEnv } from "./config";
 import { recordAiFailure } from "./usage";
 
 /**
@@ -8,9 +9,20 @@ import { recordAiFailure } from "./usage";
  *  - "openai-compatible": any /chat/completions API (Groq, OpenRouter, ...)
  *
  * The API key is only sent in request headers and is removed from every error message.
+ * Callers pass the credentials in: the site's (getSiteCredentials) or a user's own key
+ * (resolveAi in keys.ts). Nothing here reads a key from the environment.
  */
 
-export type AiErrorCode = "not_configured" | "rate_limited" | "timeout" | "provider_error";
+/** Which provider, key and model to call, and whose key it is. */
+export type AiCredentials = AiEnv & { source: KeySource };
+
+/**
+ * - invalid_key: the provider refused the key (HTTP 401/403, or 400 about the key)
+ * - quota: rate or quota limit reached (HTTP 429)
+ * - timeout: no answer in time
+ * - provider_error: anything else
+ */
+export type AiErrorCode = "not_configured" | "invalid_key" | "quota" | "timeout" | "provider_error";
 
 export class AiError extends Error {
   readonly code: AiErrorCode;
@@ -57,9 +69,7 @@ export interface GenerateOptions {
 export const AI_TIMEOUT_MS = 30_000;
 
 /** One provider call. Failed calls are saved to ai_errors (for the admin "AI usage" page) and rethrown as AiError. */
-export async function generate(opts: GenerateOptions): Promise<GenerateResult> {
-  const env = getAiEnv();
-  if (!env) throw new AiError("not_configured", "AI is not configured (AI_API_KEY is empty).");
+export async function generate(env: AiCredentials, opts: GenerateOptions): Promise<GenerateResult> {
   const timeoutMs = opts.timeoutMs ?? AI_TIMEOUT_MS;
   const signal = AbortSignal.timeout(timeoutMs);
   const started = Date.now();
@@ -76,6 +86,7 @@ export async function generate(opts: GenerateOptions): Promise<GenerateResult> {
       model: env.model,
       durationMs: Date.now() - started,
       message: error.message,
+      keySource: env.source,
     });
     throw error;
   }
@@ -201,6 +212,52 @@ async function callOpenAiCompatible(env: AiEnv, opts: GenerateOptions, signal: A
 }
 
 /* ------------------------------------------------------------------ */
+/* Models list (for the account page's model picker)                   */
+/* ------------------------------------------------------------------ */
+
+export interface AiModelInfo {
+  id: string;
+  label: string;
+}
+
+/** Gemini models that can't write a normal text answer (images, speech, embeddings…). */
+const NOT_TEXT = /(embedding|image|imagen|tts|audio|live|veo|aqa|robotics|computer-use)/i;
+
+/**
+ * The text models this key can use (Gemini: the models that support generateContent).
+ * Also the cheapest way to test a key: it spends no generation quota. Throws AiError.
+ */
+export async function listModels(creds: Pick<AiCredentials, "provider" | "apiKey" | "baseUrl">, timeoutMs = 15_000): Promise<AiModelInfo[]> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  try {
+    if (creds.provider === "gemini") {
+      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000", {
+        headers: { "x-goog-api-key": creds.apiKey },
+        signal,
+        cache: "no-store",
+      });
+      if (!res.ok) throw await httpError(res, creds.apiKey);
+      const data = (await res.json()) as {
+        models?: { name?: string; displayName?: string; supportedGenerationMethods?: string[] }[];
+      };
+      return (data.models ?? [])
+        .filter((m) => m.name && m.supportedGenerationMethods?.includes("generateContent") && !NOT_TEXT.test(m.name))
+        .map((m) => ({ id: m.name!.replace(/^models\//, ""), label: m.displayName || m.name!.replace(/^models\//, "") }));
+    }
+    const res = await fetch(`${creds.baseUrl}/models`, {
+      headers: { authorization: `Bearer ${creds.apiKey}` },
+      signal,
+      cache: "no-store",
+    });
+    if (!res.ok) throw await httpError(res, creds.apiKey);
+    const data = (await res.json()) as { data?: { id?: string }[] };
+    return (data.data ?? []).filter((m) => typeof m.id === "string" && !NOT_TEXT.test(m.id!)).map((m) => ({ id: m.id!, label: m.id! }));
+  } catch (err) {
+    throw toAiError(err, timeoutMs, creds.apiKey);
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Errors                                                              */
 /* ------------------------------------------------------------------ */
 
@@ -214,7 +271,11 @@ async function httpError(res: Response, apiKey: string): Promise<AiError> {
   } catch {}
   detail = scrub(detail.replace(/\s+/g, " ").trim().slice(0, 200), apiKey);
   const status = `HTTP ${res.status}${detail ? `: ${detail}` : ""}`;
-  if (res.status === 429) return new AiError("rate_limited", `The AI provider's rate limit was reached (${status}).`, 429);
+  if (res.status === 429) return new AiError("quota", `The AI provider's rate or quota limit was reached (${status}).`, 429);
+  // 400 is also used for other bad requests (e.g. an unknown model), so only count it when it's about the key.
+  if (res.status === 401 || res.status === 403 || (res.status === 400 && /api[\s_-]?key/i.test(detail))) {
+    return new AiError("invalid_key", `The AI provider rejected the API key (${status}).`, res.status);
+  }
   return new AiError("provider_error", `The AI provider returned an error (${status}).`, res.status);
 }
 

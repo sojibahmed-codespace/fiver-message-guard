@@ -8,7 +8,9 @@ import { getDb, schema } from "@/db";
 import { analyzeMessage } from "@/lib/analyzer";
 import { requireAdmin } from "@/lib/auth";
 import { getPolicyConfig } from "@/lib/data";
-import { DEFAULT_STYLE_GUIDE, getAiEnv, getAiSettings, isOldDefaultStyleGuide, type AiSettings } from "@/lib/ai/config";
+import type { KeySource } from "@/db/schema";
+import { withAi } from "@/lib/ai/access";
+import { DEFAULT_STYLE_GUIDE, getAiSettings, getSiteCredentials, isOldDefaultStyleGuide, type AiSettings } from "@/lib/ai/config";
 import { AI_MAX_MESSAGE, AI_SETTINGS_LIMITS } from "@/lib/ai/constants";
 import { checkAndCount, refundUse } from "@/lib/ai/limits";
 import { buildTemplatePrompt } from "@/lib/ai/prompts";
@@ -53,6 +55,9 @@ const aiSettingsFormSchema = z.object({
   maxExamples: whole("Examples per prompt", L.maxExamples),
   styleGuide: z.string().max(L.styleGuide.max, `The style guide can be at most ${L.styleGuide.max.toLocaleString("en-US")} characters.`),
   logRetentionDays: whole("Days to keep unreviewed logs", L.logRetentionDays),
+  allowUserKeys: z.boolean(),
+  requireUserKeys: z.boolean(),
+  userKeySafetyCap: whole("Safety cap for own keys", L.userKeySafetyCap),
 });
 
 export async function saveAiSettings(_: FormState, fd: FormData): Promise<FormState> {
@@ -64,6 +69,9 @@ export async function saveAiSettings(_: FormState, fd: FormData): Promise<FormSt
     maxExamples: str(fd, "maxExamples"),
     styleGuide: String(fd.get("styleGuide") ?? "").replace(/\r\n/g, "\n").trim(),
     logRetentionDays: str(fd, "logRetentionDays"),
+    allowUserKeys: fd.get("allowUserKeys") === "on",
+    requireUserKeys: fd.get("allowUserKeys") === "on" && fd.get("requireUserKeys") === "on",
+    userKeySafetyCap: str(fd, "userKeySafetyCap"),
   });
   if (!parsed.success) return { error: firstError(parsed.error) };
   // Keep the settings this form doesn't show (the free-tier limits on the usage page).
@@ -125,10 +133,10 @@ export async function saveAiQuota(_: FormState, fd: FormData): Promise<FormState
 
 export type TestResult = { ok: true; ms: number; model: string } | { ok: false; error: string };
 
-/** Sends a tiny prompt to the provider. Counts toward the site-wide daily cap (not the admin's own). */
+/** Sends a tiny prompt with the SITE key. Counts toward the site-wide daily cap (not the admin's own). */
 export async function testAiConnection(): Promise<TestResult> {
   const admin = await requireAdmin();
-  const env = getAiEnv();
+  const env = getSiteCredentials();
   if (!env) return { ok: false, error: "AI_API_KEY is not set (or the AI env vars are incomplete), so there is nothing to test." };
 
   const limit = await checkAndCount(admin, await getAiSettings());
@@ -136,7 +144,7 @@ export async function testAiConnection(): Promise<TestResult> {
 
   const started = Date.now();
   try {
-    await generate({
+    await generate(env, {
       system: "You are a connection test. Answer with the single word OK.",
       prompt: "Say OK.",
       maxOutputTokens: 16,
@@ -302,7 +310,7 @@ const draftSchema = z.object({
 });
 
 export type DraftResult =
-  | { ok: true; title: string; description: string; body: string; notes: string; issuesLeft: number }
+  | { ok: true; title: string; description: string; body: string; notes: string; issuesLeft: number; keySource: KeySource; fellBack: boolean }
   | { ok: false; error: string };
 
 const templateAnswer = z.object({
@@ -335,8 +343,6 @@ export async function draftTemplate(input: { description: string; categoryId: st
   if (!parsed.success) return { ok: false, error: firstError(parsed.error) };
   const { description, categoryId } = parsed.data;
 
-  const env = getAiEnv();
-  if (!env) return { ok: false, error: "AI is not available right now." };
   const db = await getDb();
   const [[category], settings, policy] = await Promise.all([
     db.select().from(schema.categories).where(eq(schema.categories.id, categoryId)),
@@ -346,12 +352,11 @@ export async function draftTemplate(input: { description: string; categoryId: st
   if (!category) return { ok: false, error: "Choose a category." };
   if (!settings.enabled) return { ok: false, error: "AI is turned off. Turn it on in AI settings first." };
 
-  const limit = await checkAndCount(admin, settings);
-  if (!limit.ok) return { ok: false, error: "AI has reached its daily limit for the whole site. Please try again tomorrow." };
-
-  try {
+  // The admin's own key when they saved one, otherwise the site key (see withAi).
+  const result = await withAi(admin, settings, "template", "AI uses", async (creds) => {
     const prompt = await buildTemplatePrompt(description, category, { policy, settings });
     const best = await generateChecked(prompt, {
+      creds,
       policy,
       label: "template",
       temperature: 0.6,
@@ -360,33 +365,42 @@ export async function draftTemplate(input: { description: string; categoryId: st
       // Check the template the way the editor does: with example values in the blanks.
       checkText: (d) => fillTemplate(d.text, EXAMPLE_VALUES),
     });
-    await db.insert(schema.aiLogs).values({
-      userId: admin.id,
-      kind: "template",
-      input: description,
-      context: {
-        categoryId,
-        title: best.title,
-        description: best.description,
-        retried: best.retried,
-        provider: env.provider,
-        model: env.model,
-      },
-      output: best.text,
-      passedCheck: best.serious.length === 0,
-      ...usageColumns(best.usage),
-    });
-    refreshAiPages();
-    return {
-      ok: true,
+    return { best, provider: creds.provider, model: creds.model };
+  }).catch((err: unknown) => {
+    console.error("draftTemplate failed:", err instanceof Error ? err.message : err);
+    return null;
+  });
+  if (!result) return { ok: false, error: "Something went wrong. Please try again." };
+  if (!result.ok) return { ok: false, error: result.error };
+  const { best, provider, model } = result.value;
+
+  await db.insert(schema.aiLogs).values({
+    userId: admin.id,
+    kind: "template",
+    input: description,
+    context: {
+      categoryId,
       title: best.title,
       description: best.description,
-      body: best.text,
-      notes: best.notes,
-      issuesLeft: best.serious.length,
-    };
-  } catch (err) {
-    await refundUse(admin.id, limit.day).catch(() => {});
-    return { ok: false, error: aiErrorInfo("template", err).error };
-  }
+      retried: best.retried,
+      provider,
+      model,
+      ...(result.fellBack ? { fellBack: true } : {}),
+    },
+    output: best.text,
+    passedCheck: best.serious.length === 0,
+    keySource: result.keySource,
+    ...usageColumns(best.usage),
+  });
+  refreshAiPages();
+  return {
+    ok: true,
+    title: best.title,
+    description: best.description,
+    body: best.text,
+    notes: best.notes,
+    issuesLeft: best.serious.length,
+    keySource: result.keySource,
+    fellBack: result.fellBack,
+  };
 }

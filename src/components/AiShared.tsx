@@ -1,6 +1,9 @@
 "use client";
 
-import { useMemo } from "react";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
+import type { AiStatusResponse } from "@/app/api/ai/status/route";
+import { AI_KEY_ANCHOR, type AiUserStatus } from "@/lib/ai/constants";
 import { analyzeMessage, type PolicyConfig } from "@/lib/analyzer";
 
 /** UI shared by "Polish with AI" (checker) and the reply assistant. */
@@ -83,3 +86,68 @@ const I = (d: React.ReactNode) => (
 );
 const CheckIcon = () => I(<path d="M20 6 9 17l-5-5" />);
 const AlertIcon = () => I(<><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><path d="M12 9v4M12 17h.01" /></>);
+
+/* ------------------------------------------------------------------ */
+/* Own key: badge, "add your key" link, status hook                    */
+/* ------------------------------------------------------------------ */
+
+/** Which key the next AI request uses: "Your key" (emerald) or "Site AI · N left". */
+export function AiKeyBadge({ status }: { status: AiUserStatus | null | undefined }) {
+  if (!status?.available || !status.source) return null;
+  if (status.source === "user") {
+    return (
+      <span
+        title="AI requests use your own API key"
+        className="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
+      >
+        Your key
+      </span>
+    );
+  }
+  return (
+    <span
+      title="AI requests use the site's AI, with a daily limit"
+      className="inline-flex items-center rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"
+    >
+      Site AI{status.remaining !== null && <> · {status.remaining} left</>}
+    </span>
+  );
+}
+
+/** A link to the "Your AI key" card on the account page. */
+export function AddKeyLink({ children = "Add your own key" }: { children?: React.ReactNode }) {
+  return (
+    <Link href={AI_KEY_ANCHOR} className="font-medium text-emerald-700 underline underline-offset-2 hover:text-emerald-800 dark:text-emerald-400">
+      {children}
+    </Link>
+  );
+}
+
+/**
+ * The signed-in user's AI status (GET /api/ai/status), for pages that can't read it on the
+ * server (the static checker). `undefined` while loading. Update it after each AI answer.
+ */
+export function useAiStatus(active: boolean, initial?: AiUserStatus | null) {
+  const [status, setStatus] = useState<AiUserStatus | null | undefined>(initial);
+  useEffect(() => {
+    if (!active || initial !== undefined) return;
+    let live = true;
+    fetch("/api/ai/status", { cache: "no-store", credentials: "same-origin" })
+      .then((r) => (r.ok ? (r.json() as Promise<AiStatusResponse>) : null))
+      .catch(() => null)
+      .then((s) => live && setStatus(s));
+    return () => {
+      live = false;
+    };
+  }, [active, initial]);
+  return [status, setStatus] as const;
+}
+
+/** The status after an AI answer: which key answered and the uses left. */
+export function statusAfterAnswer(prev: AiUserStatus | null | undefined, data: { keySource?: unknown; remaining?: unknown }): AiUserStatus | null | undefined {
+  if (!prev) return prev;
+  const remaining = typeof data.remaining === "number" ? data.remaining : null;
+  // After a fallback the site answered, but the next request still tries the user's key first.
+  if (prev.source === "user") return prev;
+  return { ...prev, source: data.keySource === "user" ? "user" : "site", remaining };
+}

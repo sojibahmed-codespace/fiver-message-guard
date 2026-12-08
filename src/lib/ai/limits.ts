@@ -61,6 +61,33 @@ export async function refundUse(userId: number, day: string): Promise<void> {
     .where(and(eq(schema.aiUsage.userId, userId), eq(schema.aiUsage.day, day), gt(schema.aiUsage.count, 0)));
 }
 
+/**
+ * Counts one request made with the user's own key, if the admin's safety cap allows it.
+ * Uses its own column (user_key_count), so it never touches the site's daily counter.
+ */
+export async function checkUserKeyCap(userId: number, cap: number): Promise<{ ok: true; day: string } | { ok: false }> {
+  if (cap <= 0) return { ok: false };
+  const db = await getDb();
+  const day = today();
+  const { rows } = await db.execute<{ user_key_count: number }>(sql`
+    INSERT INTO ai_usage (user_id, day, count, user_key_count)
+    VALUES (${userId}::integer, ${day}::date, 0, 1)
+    ON CONFLICT (user_id, day) DO UPDATE SET user_key_count = ai_usage.user_key_count + 1
+    WHERE ai_usage.user_key_count < ${cap}::integer
+    RETURNING user_key_count
+  `);
+  return rows[0] ? { ok: true, day } : { ok: false };
+}
+
+/** Gives back a request with the user's own key that failed. */
+export async function refundUserKeyUse(userId: number, day: string): Promise<void> {
+  const db = await getDb();
+  await db
+    .update(schema.aiUsage)
+    .set({ userKeyCount: sql`${schema.aiUsage.userKeyCount} - 1` })
+    .where(and(eq(schema.aiUsage.userId, userId), eq(schema.aiUsage.day, day), gt(schema.aiUsage.userKeyCount, 0)));
+}
+
 /** Uses left today for this user, without counting one; null = no per-user limit (admins). */
 export async function getRemainingUses(user: Pick<User, "id" | "role">, settings: AiSettings): Promise<number | null> {
   if (user.role === "admin") return null;

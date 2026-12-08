@@ -97,6 +97,8 @@ export const aiLogs = pgTable("ai_logs", {
   model: text("model"),
   /** Provider calls behind this entry: 1, or 2 when it was retried. Null on older entries (count as 1). */
   apiCalls: integer("api_calls"),
+  /** Whose AI key answered: the site's ("site") or the user's own ("user"). Null on older rows (= site). */
+  keySource: text("key_source").$type<KeySource>(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -108,7 +110,7 @@ export const aiErrors = pgTable("ai_errors", {
   id: serial("id").primaryKey(),
   /** "polish" | "reply" | "template" | "test" … */
   kind: text("kind").notNull(),
-  /** AiError code: "rate_limited" | "timeout" | "provider_error". */
+  /** AiError code: "invalid_key" | "quota" (429; older rows: "rate_limited") | "timeout" | "provider_error". */
   code: text("code").notNull(),
   /** HTTP status from the provider, when there was one (429 = rate limited). */
   httpStatus: integer("http_status"),
@@ -116,7 +118,40 @@ export const aiErrors = pgTable("ai_errors", {
   durationMs: integer("duration_ms"),
   /** Short reason, never containing the API key. */
   message: text("message").notNull().default(""),
+  /** Whose AI key failed. Null on older rows (= site). */
+  keySource: text("key_source").$type<KeySource>(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type KeySource = "site" | "user";
+export type UserKeyProvider = "gemini" | "openai-compatible";
+
+/**
+ * A user's own AI key ("Bring your own key"), one row per user. The key is stored only
+ * encrypted (AES-256-GCM with AI_KEYS_SECRET); only src/lib/ai/keys.ts decrypts it.
+ */
+export const userAiKeys = pgTable("user_ai_keys", {
+  userId: integer("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  provider: text("provider").$type<UserKeyProvider>().notNull(),
+  model: text("model").notNull(),
+  /** Only for "openai-compatible", without a trailing slash. */
+  baseUrl: text("base_url"),
+  keyCiphertext: text("key_ciphertext").notNull(),
+  keyIv: text("key_iv").notNull(),
+  keyTag: text("key_tag").notNull(),
+  /** The last 4 characters, to show "••••abcd". */
+  keyLast4: text("key_last4").notNull(),
+  /** "Use my key" switch. */
+  enabled: boolean("enabled").notNull().default(true),
+  /** "Use the site AI when my key fails" switch. */
+  fallbackToSite: boolean("fallback_to_site").notNull().default(false),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  /** Friendly message of the last failure (never contains the key); cleared after a success. */
+  lastError: text("last_error"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 /** AI requests per user per day (UTC), for the daily limits. */
@@ -128,6 +163,8 @@ export const aiUsage = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     day: date("day").notNull(),
     count: integer("count").notNull().default(0),
+    /** Requests made with the user's own key (only the safety cap applies to them). */
+    userKeyCount: integer("user_key_count").notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.userId, t.day] })],
 );
@@ -137,7 +174,7 @@ export const aiUsage = pgTable(
  * `settings` (key "schemaVersion") and runs SCHEMA_SQL only when they differ (see src/db/index.ts).
  * The stored value also includes a hash of SCHEMA_SQL, so a forgotten bump still runs the new SQL.
  */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /** SQL that creates the tables above. Safe to run repeatedly. */
 export const SCHEMA_SQL = [
@@ -241,10 +278,30 @@ export const SCHEMA_SQL = [
     created_at timestamptz NOT NULL DEFAULT now()
   )`,
   `CREATE INDEX IF NOT EXISTS ai_errors_created_at_idx ON ai_errors (created_at DESC)`,
+  // Bring your own key (Phase 3.5).
+  `ALTER TABLE ai_logs ADD COLUMN IF NOT EXISTS key_source text CHECK (key_source IN ('site', 'user'))`,
+  `ALTER TABLE ai_errors ADD COLUMN IF NOT EXISTS key_source text CHECK (key_source IN ('site', 'user'))`,
+  `ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS user_key_count integer NOT NULL DEFAULT 0`,
+  `CREATE TABLE IF NOT EXISTS user_ai_keys (
+    user_id integer PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    provider text NOT NULL CHECK (provider IN ('gemini', 'openai-compatible')),
+    model text NOT NULL,
+    base_url text,
+    key_ciphertext text NOT NULL,
+    key_iv text NOT NULL,
+    key_tag text NOT NULL,
+    key_last4 text NOT NULL,
+    enabled boolean NOT NULL DEFAULT true,
+    fallback_to_site boolean NOT NULL DEFAULT false,
+    last_used_at timestamptz,
+    last_error text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+  )`,
   // On Supabase, tables in the public schema are reachable through the Data API with the
   // public (publishable) key. Row Level Security with no policies blocks that access; the
   // app itself connects as the table owner through DATABASE_URL and is not affected.
-  ...["users", "categories", "templates", "custom_rules", "dictionary_words", "settings", "ai_logs", "ai_usage", "ai_errors"].map(
+  ...["users", "categories", "templates", "custom_rules", "dictionary_words", "settings", "ai_logs", "ai_usage", "ai_errors", "user_ai_keys"].map(
     (t) => `ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`,
   ),
 ];

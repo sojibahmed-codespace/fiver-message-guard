@@ -2,7 +2,7 @@
 
 import { Fragment, useMemo, useState } from "react";
 import { analyzeMessage, type PolicyConfig } from "@/lib/analyzer";
-import { PolicyStatus, RatingButtons } from "@/components/AiShared";
+import { AddKeyLink, PolicyStatus, RatingButtons } from "@/components/AiShared";
 import { DiffLegend, DiffText } from "@/components/VersionsPanel";
 import { TONE } from "./checker-styles";
 import { BulbIcon, CheckIcon, CloseIcon, RetryIcon, SpinnerIcon } from "./checker-icons";
@@ -16,8 +16,12 @@ type AiPolish = {
   original: string;
   text: string;
   notes: string;
-  /** Uses left today; null = no daily limit (admins). */
+  /** Site AI uses left today; null = no daily limit (admins, or the user's own key). */
   remaining: number | null;
+  /** Which key wrote it. */
+  keySource: "site" | "user";
+  /** The user's own key failed, so the site AI wrote it. */
+  fellBack: boolean;
   rating: 0 | 1 | -1;
 };
 
@@ -43,6 +47,7 @@ export default function AiPolishPanel({
   panelRef,
   polish,
   error,
+  errorLink = null,
   loading,
   customWords,
   policyConfig,
@@ -54,6 +59,8 @@ export default function AiPolishPanel({
   panelRef: React.RefObject<HTMLDivElement | null>;
   polish: AiPolish;
   error: string | null;
+  /** The error links to the account page: "add" your own key, or "check" it. */
+  errorLink?: "add" | "check" | null;
   loading: boolean;
   customWords: string[];
   policyConfig: PolicyConfig;
@@ -76,9 +83,15 @@ export default function AiPolishPanel({
           AI suggestion
         </p>
         <div className="flex items-center gap-3">
-          <span className="text-xs text-neutral-500">
-            {polish.remaining === null ? "No daily limit (admin)" : `Uses left today: ${polish.remaining}`}
-          </span>
+          {polish.keySource === "user" ? (
+            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300">
+              Your key
+            </span>
+          ) : (
+            <span className="text-xs text-neutral-500">
+              {polish.remaining === null ? "Site AI · no daily limit (admin)" : `Site AI · uses left today: ${polish.remaining}`}
+            </span>
+          )}
           <button
             onClick={onDismiss}
             aria-label="Close suggestion"
@@ -147,9 +160,20 @@ export default function AiPolishPanel({
             <span>{polish.notes}</span>
           </div>
         )}
+        {polish.fellBack && (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-[13px] leading-5 text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+            Your own key didn&apos;t work, so the site AI wrote this. <AddKeyLink>Check your key</AddKeyLink>
+          </p>
+        )}
         {error && (
           <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-[13px] leading-5 text-red-700 dark:bg-red-500/10 dark:text-red-300">
             {error}
+            {errorLink && (
+              <>
+                {" "}
+                <AddKeyLink>{errorLink === "add" ? "Add your key" : "Open your account"}</AddKeyLink>
+              </>
+            )}
           </p>
         )}
       </div>

@@ -7,13 +7,13 @@ import { analyzeMessage, messageRanges, type Finding, type PolicyConfig } from "
 import type { Template, TemplateCategoryInfo } from "@/lib/templates";
 import type { Severity } from "@/lib/rules";
 import { grammarIssues, useSpelling, type WritingIssue } from "@/lib/writing";
-import { AI_MAX_MESSAGE } from "@/lib/ai/constants";
+import { AI_KEY_ANCHOR, AI_MAX_MESSAGE } from "@/lib/ai/constants";
 import { handOff, takeHandoff } from "@/lib/handoff";
 import { TONE, type Tone } from "@/components/checker-styles";
 import { CopyIcon, CheckIcon, TrashIcon, ChevronIcon, SettingsIcon, BulbIcon, ShieldIcon, WandIcon, TemplateIcon, CloseIcon, CheckCircleIcon, SpinnerIcon } from "@/components/checker-icons";
 import type { AiPolish } from "@/components/AiPolishPanel";
 import { useMe } from "@/hooks/useMe";
-import { rateAiAnswer } from "@/components/AiShared";
+import { AddKeyLink, AiKeyBadge, rateAiAnswer, statusAfterAnswer, useAiStatus } from "@/components/AiShared";
 import { replaceTextareaValue, useVersionHistory, type Version, type VersionSource } from "@/hooks/useVersionHistory";
 import { RestoreIcon, UndoToast, VersionsButton, useUndoShortcut } from "@/components/VersionHistory";
 
@@ -86,7 +86,10 @@ export default function MessageChecker({
 }: Props) {
   // The page is static, so who is signed in comes from the browser (GET /api/me).
   // While unknown, assume signed in: the AI request itself checks, and a 401 shows "Sign in".
-  const signedIn = useMe() !== null;
+  const me = useMe();
+  const signedIn = me !== null;
+  // Which key AI uses for this user ("Your key" / "Site AI · N left"); loaded once they are signed in.
+  const [aiStatus, setAiStatus] = useAiStatus(aiAvailable && !!me);
   const [text, setText] = useState("");
   const [conversation, setConversation] = useState(false);
   const [customInput, setCustomInput] = useState("");
@@ -100,6 +103,8 @@ export default function MessageChecker({
   const [aiPolish, setAiPolish] = useState<AiPolish | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  /** The last AI error links to the account page ("Add your own key" / "Check it in your account"). */
+  const [aiErrorLink, setAiErrorLink] = useState<"add" | "check" | null>(null);
   const [draftReady, setDraftReady] = useState(false);
   const [showVersions, setShowVersions] = useState(false);
   /** The last replacement, for "Undo". */
@@ -357,6 +362,7 @@ export default function MessageChecker({
     }
     setAiLoading(true);
     setAiError(null);
+    setAiErrorLink(null);
     try {
       const res = await fetch("/api/ai/polish", {
         method: "POST",
@@ -372,15 +378,22 @@ export default function MessageChecker({
               ? data.error
               : "AI is busy right now. Please try again later.",
         );
-        if (data?.code === "limit") setAiPolish((f) => (f ? { ...f, remaining: 0 } : f));
+        if (data?.code === "limit") {
+          setAiPolish((f) => (f ? { ...f, remaining: 0 } : f));
+          setAiStatus((s) => (s && s.source === "site" ? { ...s, remaining: 0 } : s));
+        }
+        setAiErrorLink(data?.addKey ? "add" : data?.code === "invalid_key" || data?.code === "quota" ? "check" : null);
         return;
       }
+      setAiStatus((s) => statusAfterAnswer(s, data));
       setAiPolish({
         id: data.id,
         original: message.trim(),
         text: data.text,
         notes: typeof data.notes === "string" ? data.notes : "",
         remaining: typeof data.remaining === "number" ? data.remaining : null,
+        keySource: data.keySource === "user" ? "user" : "site",
+        fellBack: data.fellBack === true,
         rating: 0,
       });
     } catch {
@@ -405,6 +418,7 @@ export default function MessageChecker({
   function dismissAiPolish() {
     setAiPolish(null);
     setAiError(null);
+    setAiErrorLink(null);
   }
 
   async function rateAiPolish(rating: 1 | -1) {
@@ -570,6 +584,7 @@ export default function MessageChecker({
             panelRef={aiPanelRef}
             polish={aiPolish}
             error={aiError}
+            errorLink={aiErrorLink}
             loading={aiLoading}
             customWords={customWords}
             policyConfig={policyConfig}
@@ -694,7 +709,18 @@ export default function MessageChecker({
                   </button>
                 )}
                 {showAi &&
-                  (signedIn ? (
+                  (signedIn && aiStatus && !aiStatus.available ? (
+                    // AI isn't available with the site key for this user: they need their own key.
+                    aiStatus.canAddKey && (
+                      <Link
+                        href={AI_KEY_ANCHOR}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/30 dark:hover:bg-emerald-500/20"
+                      >
+                        <span aria-hidden>✨</span>
+                        Add your own key to use AI
+                      </Link>
+                    )
+                  ) : signedIn ? (
                     <button
                       onClick={() => requestAiPolish(text)}
                       disabled={aiLoading}
@@ -727,11 +753,18 @@ export default function MessageChecker({
                       Sign in to use AI
                     </Link>
                   ))}
+                {showAi && signedIn && <AiKeyBadge status={aiStatus} />}
               </div>
             )}
             {showAi && signedIn && !aiPolish && aiError && (
               <p role="alert" className="mt-2 text-xs leading-5 text-red-600 dark:text-red-400">
                 {aiError}
+                {aiErrorLink && (
+                  <>
+                    {" "}
+                    <AddKeyLink>{aiErrorLink === "add" ? "Add your key" : "Open your account"}</AddKeyLink>
+                  </>
+                )}
               </p>
             )}
             {showAi && signedIn && !aiPolish && !aiError && (

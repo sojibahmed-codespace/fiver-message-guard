@@ -1,7 +1,7 @@
 import ReplyAssistant from "@/components/ReplyAssistant";
 import SiteHeader from "@/components/SiteHeader";
-import { getAiEnv, getAiSettings } from "@/lib/ai/config";
-import { getRemainingUses } from "@/lib/ai/limits";
+import { getAiUserStatus } from "@/lib/ai/access";
+import { getAiSettings, isAiAvailable } from "@/lib/ai/config";
 import { getCurrentUser } from "@/lib/auth";
 import { getPolicyConfig, getSettings } from "@/lib/data";
 
@@ -19,8 +19,8 @@ export default async function ReplyPage() {
     getCurrentUser(),
     getAiSettings(),
   ]);
-  const aiAvailable = !!getAiEnv() && aiSettings.enabled;
-  const remaining = user && aiAvailable ? await getRemainingUses(user, aiSettings) : null;
+  const aiAvailable = await isAiAvailable();
+  const status = user && aiAvailable ? await getAiUserStatus(user, aiSettings) : null;
 
   return (
     <>
@@ -33,7 +33,7 @@ export default async function ReplyPage() {
             Fiverr&apos;s rules. Always read it before you send it.
           </p>
         </div>
-        <ReplyAssistant aiAvailable={aiAvailable} signedIn={!!user} initialRemaining={remaining} policyConfig={policy} />
+        <ReplyAssistant aiAvailable={aiAvailable} signedIn={!!user} initialStatus={status} policyConfig={policy} />
       </main>
     </>
   );

@@ -4,9 +4,11 @@ import { Avatar } from "@/components/Avatar";
 import { buttonCls, cardCls } from "@/components/admin/styles";
 import { hasPassword, requireUser } from "@/lib/auth";
 import { getSettings } from "@/lib/data";
-import { getAiEnv, getAiSettings } from "@/lib/ai/config";
-import { getRemainingUses } from "@/lib/ai/limits";
+import { getAiUserStatus } from "@/lib/ai/access";
+import { getAiSettings, isAiAvailable, userKeysEnabled } from "@/lib/ai/config";
+import { getMaskedUserKey, getUserKeyUsage } from "@/lib/ai/keys";
 import { logout } from "../auth/actions";
+import AiKeyCard from "./AiKeyCard";
 import PasswordForm from "./PasswordForm";
 
 export const dynamic = "force-dynamic";
@@ -15,11 +17,16 @@ export const metadata = { title: "Your account", robots: { index: false } };
 
 export default async function AccountPage({ searchParams }: { searchParams: Promise<{ denied?: string }> }) {
   const [user, settings, aiSettings, { denied }] = await Promise.all([requireUser(), getSettings(), getAiSettings(), searchParams]);
-  const aiAvailable = !!getAiEnv() && aiSettings.enabled;
-  const [withPassword, aiLeft] = await Promise.all([
+  const aiAvailable = await isAiAvailable();
+  // The "Your AI key" card: only when AI is on and the site allows own keys (AI_KEYS_SECRET set).
+  const ownKeys = aiAvailable && userKeysEnabled(aiSettings);
+  const [withPassword, aiStatus, savedKey, keyUsage] = await Promise.all([
     hasPassword(user.id),
-    aiAvailable ? getRemainingUses(user, aiSettings) : Promise.resolve(null),
+    aiAvailable ? getAiUserStatus(user, aiSettings) : Promise.resolve(null),
+    ownKeys ? getMaskedUserKey(user.id) : Promise.resolve(null),
+    ownKeys ? getUserKeyUsage(user.id) : Promise.resolve(null),
   ]);
+  const aiLeft = aiStatus?.remaining ?? null;
   return (
     <>
       <SiteHeader siteName={settings.siteName} />
@@ -59,7 +66,9 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
           </div>
         </section>
 
-        {aiAvailable && (
+        {ownKeys && keyUsage && <AiKeyCard saved={savedKey} usage={keyUsage} />}
+
+        {aiStatus?.source === "site" && (
           <section className={`${cardCls} mb-6 flex flex-wrap items-center justify-between gap-3 p-5`}>
             <div>
               <h2 className="font-semibold">AI uses left today</h2>

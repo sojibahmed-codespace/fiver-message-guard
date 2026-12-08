@@ -4,11 +4,11 @@ import { getDb, schema } from "@/db";
 import { analyzeMessage } from "@/lib/analyzer";
 import { getCurrentUser } from "@/lib/auth";
 import { getPolicyConfig } from "@/lib/data";
-import { getAiEnv, getAiSettings } from "@/lib/ai/config";
+import { withAi } from "@/lib/ai/access";
+import { getAiSettings } from "@/lib/ai/config";
 import { AI_MAX_MESSAGE } from "@/lib/ai/constants";
-import { checkAndCount, refundUse } from "@/lib/ai/limits";
 import { buildPolishPrompt } from "@/lib/ai/prompts";
-import { aiErrorResponse, fail, generateChecked, limitResponse, parseBody, type CheckedAnswer } from "@/lib/ai/run";
+import { fail, generateChecked, parseBody } from "@/lib/ai/run";
 import { usageColumns } from "@/lib/ai/usage";
 
 /** Up to two AI calls of at most 30 seconds each. */
@@ -34,12 +34,11 @@ const bodySchema = z.object({
  * Body: { message: string, customWords?: string[] }
  * "Polish with AI": rewrites rough English as a clear, natural, professional message with the
  * same meaning, and removes Fiverr policy problems. Works on any message, with or without
- * issues. Requires sign-in; counts as 1 AI use.
- * Returns { id, text, notes, issuesLeft, remaining }.
+ * issues. Requires sign-in. Uses the user's own key when they saved one (no daily limit,
+ * only the safety cap); otherwise the site AI (counts as 1 AI use).
+ * Returns { id, text, notes, issuesLeft, remaining, keySource, fellBack }.
  */
 export async function POST(req: Request) {
-  /** Set once a use is counted, so any later failure gives it back. */
-  let counted: { userId: number; day: string } | null = null;
   try {
     const user = await getCurrentUser();
     if (!user) return fail(401, "unauthorized", "Sign in to use AI.");
@@ -48,32 +47,23 @@ export async function POST(req: Request) {
     if (!parsed.ok) return parsed.response;
     const { message, customWords } = parsed.data;
 
-    const env = getAiEnv();
-    if (!env) return fail(403, "disabled", "AI is not available right now.");
     const [settings, policy] = await Promise.all([getAiSettings(), getPolicyConfig()]);
-    if (!settings.enabled) return fail(403, "disabled", "AI is turned off right now.");
-
     const issues = analyzeMessage(message, customWords, policy).findings;
 
-    const limit = await checkAndCount(user, settings);
-    if (!limit.ok) return limitResponse(limit.reason, "AI uses");
-    counted = { userId: user.id, day: limit.day };
-
-    let best: CheckedAnswer;
-    try {
+    const result = await withAi(user, settings, "polish", "AI uses", async (creds) => {
       const prompt = await buildPolishPrompt(message, issues, { policy, settings });
-      best = await generateChecked(prompt, {
+      const best = await generateChecked(prompt, {
+        creds,
         policy,
         customWords,
         label: "polish",
         temperature: TEMPERATURE,
         maxOutputTokens: MAX_OUTPUT_TOKENS,
       });
-    } catch (err) {
-      await refundUse(user.id, limit.day).catch(() => {});
-      counted = null;
-      return aiErrorResponse("polish", err);
-    }
+      return { best, provider: creds.provider, model: creds.model };
+    });
+    if (!result.ok) return fail(result.status, result.code, result.error, result.extra);
+    const { best, provider, model } = result.value;
 
     const db = await getDb();
     const [log] = await db
@@ -85,11 +75,13 @@ export async function POST(req: Request) {
         context: {
           issues: issues.map((f) => ({ ruleId: f.ruleId, severity: f.severity, match: f.match })),
           retried: best.retried,
-          provider: env.provider,
-          model: env.model,
+          provider,
+          model,
+          ...(result.fellBack ? { fellBack: true } : {}),
         },
         output: best.text,
         passedCheck: best.serious.length === 0,
+        keySource: result.keySource,
         ...usageColumns(best.usage),
       })
       .returning({ id: schema.aiLogs.id });
@@ -99,11 +91,12 @@ export async function POST(req: Request) {
       text: best.text,
       notes: best.notes,
       issuesLeft: best.serious.length,
-      remaining: limit.remaining,
+      remaining: result.remaining,
+      keySource: result.keySource,
+      fellBack: result.fellBack,
     });
   } catch (err) {
     console.error("POST /api/ai/polish failed:", err instanceof Error ? err.message : err);
-    if (counted) await refundUse(counted.userId, counted.day).catch(() => {});
     return fail(500, "server_error", "Something went wrong. Please try again.");
   }
 }

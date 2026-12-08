@@ -1,6 +1,7 @@
 import "server-only";
 import { sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
+import type { KeySource } from "@/db/schema";
 import type { AiUsage } from "./provider";
 
 /**
@@ -70,8 +71,9 @@ export async function recordAiFailure(f: {
   model: string;
   durationMs: number;
   message: string;
+  keySource: KeySource;
 }): Promise<void> {
-  if (f.code === "rate_limited") console.warn(`AI ${f.kind}: the provider's rate limit was reached (HTTP 429).`);
+  if (f.code === "quota") console.warn(`AI ${f.kind}: the provider's rate limit was reached (HTTP 429).`);
   try {
     const db = await getDb();
     await db.insert(schema.aiErrors).values({ ...f, kind: f.kind.slice(0, 40), message: f.message.slice(0, 300) });
@@ -138,6 +140,8 @@ export async function getUsageDashboard(): Promise<UsageDashboard> {
   // Start of today in Pacific time, as a timestamptz.
   const dayStart = sql`(date_trunc('day', now() AT TIME ZONE ${tz}) AT TIME ZONE ${tz})`;
   const calls = sql`coalesce(api_calls, 1)`;
+  // Users' own keys have their own quota: only the site's key counts here.
+  const SITE = sql`coalesce(key_source, 'site') = 'site'`;
 
   const [bounds, today, minute, errs, avg, days, recent, last] = await Promise.all([
     db.execute<{ start: string; reset: string }>(sql`
@@ -149,34 +153,34 @@ export async function getUsageDashboard(): Promise<UsageDashboard> {
              coalesce(sum(output_tokens), 0) AS output,
              coalesce(sum(thinking_tokens), 0) AS thinking,
              coalesce(sum(total_tokens), 0) AS total
-      FROM ai_logs WHERE kind <> 'example' AND created_at >= ${dayStart}`),
+      FROM ai_logs WHERE ${SITE} AND kind <> 'example' AND created_at >= ${dayStart}`),
     db.execute(sql`
-      SELECT (SELECT coalesce(sum(${calls}), 0) FROM ai_logs WHERE kind <> 'example' AND created_at >= now() - interval '60 seconds')
-           + (SELECT count(*) FROM ai_errors WHERE code <> 'rate_limited' AND created_at >= now() - interval '60 seconds') AS requests,
-             (SELECT coalesce(sum(total_tokens), 0) FROM ai_logs WHERE created_at >= now() - interval '60 seconds') AS tokens`),
+      SELECT (SELECT coalesce(sum(${calls}), 0) FROM ai_logs WHERE ${SITE} AND kind <> 'example' AND created_at >= now() - interval '60 seconds')
+           + (SELECT count(*) FROM ai_errors WHERE ${SITE} AND code NOT IN ('quota', 'rate_limited') AND created_at >= now() - interval '60 seconds') AS requests,
+             (SELECT coalesce(sum(total_tokens), 0) FROM ai_logs WHERE ${SITE} AND created_at >= now() - interval '60 seconds') AS tokens`),
     db.execute(sql`
-      SELECT count(*) FILTER (WHERE code <> 'rate_limited' AND created_at >= ${dayStart}) AS failed_today,
-             count(*) FILTER (WHERE code = 'rate_limited' AND created_at >= ${dayStart}) AS limited_today,
-             count(*) FILTER (WHERE code = 'rate_limited') AS limited_14d
-      FROM ai_errors WHERE created_at >= ${dayStart} - interval '13 days'`),
+      SELECT count(*) FILTER (WHERE code NOT IN ('quota', 'rate_limited') AND created_at >= ${dayStart}) AS failed_today,
+             count(*) FILTER (WHERE code IN ('quota', 'rate_limited') AND created_at >= ${dayStart}) AS limited_today,
+             count(*) FILTER (WHERE code IN ('quota', 'rate_limited')) AS limited_14d
+      FROM ai_errors WHERE ${SITE} AND created_at >= ${dayStart} - interval '13 days'`),
     db.execute(sql`
       SELECT kind, sum(${calls}) AS calls,
              coalesce(sum(input_tokens), 0) AS input, coalesce(sum(output_tokens), 0) AS output,
              coalesce(sum(total_tokens), 0) AS total, coalesce(sum(thinking_tokens), 0) AS thinking
       FROM ai_logs
-      WHERE kind <> 'example' AND total_tokens IS NOT NULL AND created_at >= ${dayStart} - interval '13 days'
+      WHERE ${SITE} AND kind <> 'example' AND total_tokens IS NOT NULL AND created_at >= ${dayStart} - interval '13 days'
       GROUP BY kind`),
     db.execute(sql`
       WITH days AS (
         SELECT generate_series((now() AT TIME ZONE ${tz})::date - 13, (now() AT TIME ZONE ${tz})::date, interval '1 day')::date AS day
       ), l AS (
         SELECT (created_at AT TIME ZONE ${tz})::date AS day, sum(${calls}) AS calls, coalesce(sum(total_tokens), 0) AS tokens
-        FROM ai_logs WHERE kind <> 'example' AND created_at >= now() - interval '15 days' GROUP BY 1
+        FROM ai_logs WHERE ${SITE} AND kind <> 'example' AND created_at >= now() - interval '15 days' GROUP BY 1
       ), e AS (
         SELECT (created_at AT TIME ZONE ${tz})::date AS day,
-               count(*) FILTER (WHERE code <> 'rate_limited') AS calls,
-               count(*) FILTER (WHERE code = 'rate_limited') AS limited
-        FROM ai_errors WHERE created_at >= now() - interval '15 days' GROUP BY 1
+               count(*) FILTER (WHERE code NOT IN ('quota', 'rate_limited')) AS calls,
+               count(*) FILTER (WHERE code IN ('quota', 'rate_limited')) AS limited
+        FROM ai_errors WHERE ${SITE} AND created_at >= now() - interval '15 days' GROUP BY 1
       )
       SELECT to_char(days.day, 'YYYY-MM-DD') AS day,
              coalesce(l.calls, 0) + coalesce(e.calls, 0) AS requests,
@@ -188,10 +192,10 @@ export async function getUsageDashboard(): Promise<UsageDashboard> {
       SELECT l.id, l.created_at, l.kind, l.model, l.input_tokens, l.output_tokens, l.thinking_tokens,
              l.total_tokens, l.duration_ms, l.api_calls, u.email
       FROM ai_logs l LEFT JOIN users u ON u.id = l.user_id
-      WHERE l.kind <> 'example'
+      WHERE coalesce(l.key_source, 'site') = 'site' AND l.kind <> 'example'
       ORDER BY l.created_at DESC, l.id DESC
       LIMIT 20`),
-    db.execute(sql`SELECT created_at, code, message FROM ai_errors ORDER BY created_at DESC, id DESC LIMIT 1`),
+    db.execute(sql`SELECT created_at, code, message FROM ai_errors WHERE ${SITE} ORDER BY created_at DESC, id DESC LIMIT 1`),
   ]);
 
   const t = today.rows[0] ?? {};
