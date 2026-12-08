@@ -10,13 +10,13 @@ export function VersionsButton({ count, onClick, className = "" }: { count: numb
     <button
       type="button"
       onClick={onClick}
-      aria-label={`Versions (${count})`}
+      aria-label={`Version history (${count})`}
       title="See and restore earlier versions"
-      className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800 ${className}`}
+      className={`flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[13px] text-neutral-500 transition hover:text-neutral-900 sm:px-2 dark:hover:text-white ${className}`}
     >
       <HistoryIcon />
-      <span className="hidden sm:inline">Versions</span>
-      <span className="grid h-[18px] min-w-[18px] place-items-center rounded-full bg-emerald-600 px-1 text-[11px] font-semibold tabular-nums text-white">
+      <span className="hidden sm:inline">History</span>
+      <span className="grid h-[18px] min-w-[18px] place-items-center rounded-full bg-neutral-100 px-1 text-[11px] font-semibold tabular-nums text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
         {count}
       </span>
     </button>
