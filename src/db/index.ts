@@ -129,13 +129,34 @@ async function seedIfEmpty(db: DB) {
     .onConflictDoNothing();
 }
 
-const g = globalThis as unknown as { __fmgDb?: Promise<DB> };
+/*
+ * Kept on globalThis so dev hot reloads reuse one connection (PGlite allows only one).
+ * The ready database is stored with the schema version it was checked against: when
+ * SCHEMA_SQL changes while `npm run dev` keeps running, the next call runs init() again
+ * on the same connection instead of using tables that don't exist yet.
+ */
+const g = globalThis as unknown as {
+  __fmgConn?: Promise<Connection>;
+  __fmgDb?: { version: string; db: Promise<DB> };
+};
 
 export function getDb(): Promise<DB> {
-  g.__fmgDb ??= connect().then(async (conn) => {
-    await init(conn);
-    return conn.db;
-  });
-  g.__fmgDb.catch(() => (g.__fmgDb = undefined));
-  return g.__fmgDb;
+  if (g.__fmgDb?.version !== schemaVersion) {
+    if (!g.__fmgConn) {
+      const conn = connect();
+      g.__fmgConn = conn;
+      conn.catch(() => {
+        if (g.__fmgConn === conn) g.__fmgConn = undefined;
+      });
+    }
+    const db = g.__fmgConn.then(async (conn) => {
+      await init(conn);
+      return conn.db;
+    });
+    g.__fmgDb = { version: schemaVersion, db };
+    db.catch(() => {
+      if (g.__fmgDb?.db === db) g.__fmgDb = undefined;
+    });
+  }
+  return g.__fmgDb.db;
 }
