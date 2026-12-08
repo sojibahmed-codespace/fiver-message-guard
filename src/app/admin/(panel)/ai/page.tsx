@@ -1,7 +1,8 @@
 import { PageHeader, cardCls } from "@/components/admin/styles";
-import { getAiSettings, getAiStatus } from "@/lib/ai/config";
+import { DEFAULT_STYLE_GUIDE, getAiSettings, getAiStatus, isOldDefaultStyleGuide } from "@/lib/ai/config";
 import { getSiteUsageToday } from "@/lib/ai/admin";
 import AiSettingsForm from "./AiSettingsForm";
+import StyleGuideUpdate from "./StyleGuideUpdate";
 import TestConnection from "./TestConnection";
 
 export const dynamic = "force-dynamic";
@@ -76,7 +77,9 @@ export default async function AiSettingsAdmin() {
         </section>
       </div>
 
-      <AiSettingsForm settings={settings} />
+      <StyleGuideUpdate outdated={isOldDefaultStyleGuide(settings.styleGuide)} newDefault={DEFAULT_STYLE_GUIDE} />
+      {/* Keyed on the style guide so the textarea shows the new text after an update. */}
+      <AiSettingsForm key={settings.styleGuide} settings={settings} />
     </>
   );
 }

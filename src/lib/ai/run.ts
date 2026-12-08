@@ -2,6 +2,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { analyzeMessage, type Finding, type PolicyConfig } from "@/lib/analyzer";
+import { SPLIT_WORD_RULE_ID } from "@/lib/rules";
 import { buildRetryPrompt, type Prompt } from "./prompts";
 import { AI_TIMEOUT_MS, AiError, generate } from "./provider";
 import { addCall, emptyUsage, type CallUsage } from "./usage";
@@ -10,6 +11,8 @@ import { addCall, emptyUsage, type CallUsage } from "./usage";
  * Shared by the AI API routes: one checked AI answer (generate → parse → re-check with
  * our own analyzer → retry once), plus the JSON error responses.
  */
+
+const splitCount = (findings: Finding[]) => findings.filter((f) => f.ruleId === SPLIT_WORD_RULE_ID).length;
 
 /** Total time for both tries; routes set `maxDuration = 60`, so keep this under it. */
 const BUDGET_MS = 55_000;
@@ -74,7 +77,11 @@ export async function generateChecked<T extends AiText = AiText>(prompt: Prompt,
     retried = true;
     try {
       const second = await attempt(buildRetryPrompt(prompt, best.text, best.serious), Math.min(AI_TIMEOUT_MS, timeLeft));
-      if (second.serious.length <= best.serious.length) best = second;
+      // A split word ("Con-tact") is the worst problem, so the answer with fewer of them wins.
+      const rank = (a: typeof best) => [splitCount(a.serious), a.serious.length];
+      const [s2, n2] = rank(second);
+      const [s1, n1] = rank(best);
+      if (s2 < s1 || (s2 === s1 && n2 <= n1)) best = second;
     } catch (err) {
       // Keep the first answer; the user still sees which problems are left.
       logAiError(opts.label, err);

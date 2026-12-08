@@ -79,23 +79,51 @@ export interface AiSettings {
   freeTpm: number;
 }
 
-/** From docs/ai/style-guide.md. Used until the admin saves their own (an empty saved value stays empty). */
-export const DEFAULT_STYLE_GUIDE = `Style:
+const STYLE_PART = `Style:
 - Voice: professional, friendly, supportive, human. Like an experienced freelancer talking to a client.
 - Short and medium sentences. Active voice. Natural contractions.
 - Common phrases: "I hope you're doing well!", "As per your instructions, ...", "I've completed the requested updates.", "Please take a look when you have a chance.", "If anything is unclear, just send me a message.", "I'm always happy to help!", "Thank you!"
 - Project updates: say what's done, what the client should do next (if anything), where to find instructions, and how to ask for help.
 - Tutorials: numbered steps in simple words. Don't invent menu names or features.
 - Follow-ups: polite and patient. Never pressure the client or create false urgency.
-- Avoid: repeating yourself, exaggeration ("amazing", "perfect"), heavy formality ("Kindly be informed"), em dashes, markdown.
+- Avoid: repeating yourself, exaggeration ("amazing", "perfect"), heavy formality ("Kindly be informed"), em dashes, markdown.`;
+
+const MESSAGE_RULES_END = `- Delivery: "I've completed all the requested tasks and I'm delivering the project now."
+- Work in progress: "I'm currently working on ..." / "I've started working on ...".
+- Questions to the client: "Could you please ...?" / "Would you like ...?"
+- After an update, invite the client to check: "Please take a look when you have a chance."`;
+
+/** From docs/ai/style-guide.md. Used until the admin saves their own (an empty saved value stays empty). */
+export const DEFAULT_STYLE_GUIDE = `${STYLE_PART}
+
+Message rules:
+- Completed work: write every task as its own point that starts with "I've" + the matching verb: "I've completed ...", "I've updated ...", "I've added ...", "I've fixed ...", "I've built ...", "I've set up ...". When no verb fits better, use "I've completed ...".
+- Several tasks: a numbered list where EVERY item starts with "I've ...". Don't write an intro line like "I've completed the following tasks:" followed by items without "I've".
+- Only say something is done if the user's message says it is.
+${MESSAGE_RULES_END}`;
+
+/**
+ * Earlier defaults, word for word. A saved style guide equal to one of these was never
+ * edited by the admin, so the settings page offers to update it to the current default.
+ * When DEFAULT_STYLE_GUIDE changes, add its old text here.
+ */
+const OLD_DEFAULT_STYLE_GUIDES = [
+  STYLE_PART,
+  `${STYLE_PART}
 
 Message rules:
 - Work updates start with the action: "I've completed ...", "I've updated ...", "I've added ...", "I've fixed ...", "I've set up ...". Use the verb that matches what was done. Only say something is done if the user's message says it is.
 - When several tasks are done, use one opening line, then a short list: "I've completed the following updates:" followed by the items.
-- Delivery: "I've completed all the requested tasks and I'm delivering the project now."
-- Work in progress: "I'm currently working on ..." / "I've started working on ...".
-- Questions to the client: "Could you please ...?" / "Would you like ...?"
-- After an update, invite the client to check: "Please take a look when you have a chance."`;
+${MESSAGE_RULES_END}`,
+];
+
+const normalizeGuide = (s: string) => s.replace(/\r\n/g, "\n").trim();
+
+/** True when the saved style guide is an unedited earlier default (not the current one). */
+export function isOldDefaultStyleGuide(saved: string): boolean {
+  const s = normalizeGuide(saved);
+  return OLD_DEFAULT_STYLE_GUIDES.some((old) => normalizeGuide(old) === s);
+}
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   enabled: true,

@@ -8,7 +8,7 @@ import { getDb, schema } from "@/db";
 import { analyzeMessage } from "@/lib/analyzer";
 import { requireAdmin } from "@/lib/auth";
 import { getPolicyConfig } from "@/lib/data";
-import { getAiEnv, getAiSettings, type AiSettings } from "@/lib/ai/config";
+import { DEFAULT_STYLE_GUIDE, getAiEnv, getAiSettings, isOldDefaultStyleGuide, type AiSettings } from "@/lib/ai/config";
 import { AI_MAX_MESSAGE, AI_SETTINGS_LIMITS } from "@/lib/ai/constants";
 import { checkAndCount, refundUse } from "@/lib/ai/limits";
 import { buildTemplatePrompt } from "@/lib/ai/prompts";
@@ -73,6 +73,26 @@ export async function saveAiSettings(_: FormState, fd: FormData): Promise<FormSt
   // The AI buttons on the public pages appear or disappear with "enabled".
   refreshSite();
   return { ok: value.enabled ? "AI settings saved. AI is on." : "AI settings saved. AI is off: the AI buttons are hidden on the site." };
+}
+
+/**
+ * Replaces the saved style guide with the current default, but only when it is still
+ * an unedited earlier default (checked again here, so the admin's own edits are never lost).
+ */
+export async function updateStyleGuideToDefault(): Promise<FormState> {
+  await requireAdmin();
+  const current = await getAiSettings();
+  if (!isOldDefaultStyleGuide(current.styleGuide)) {
+    return { error: "Your style guide has your own edits, so it wasn't changed." };
+  }
+  const value: AiSettings = { ...current, styleGuide: DEFAULT_STYLE_GUIDE };
+  const db = await getDb();
+  await db
+    .insert(schema.settings)
+    .values({ key: "ai", value })
+    .onConflictDoUpdate({ target: schema.settings.key, set: { value } });
+  refreshAiPages();
+  return { ok: "Style guide updated to the new default." };
 }
 
 const quotaFormSchema = z.object({

@@ -99,6 +99,13 @@ Settings (existing `settings` table), key `ai`: `{ enabled, perUserDailyLimit (2
 - [x] Admin `/admin/ai/usage`: today's requests vs. the free-tier daily limit (resets at midnight Pacific, shown in local time), last-minute requests/tokens, 80% warnings, tokens today, averages per kind, 14-day bar charts, 20 newest requests, "Google rate limit reached" count, thinking hint
 - [x] Free-tier limits (`freeRpm`, `freeRpd`, `freeTpm`) in the `ai` settings key
 
+## Instruction update: task lists and split words
+- [x] `prompts.ts` system prompt matches `docs/ai/system-prompt.md` again (numbered "I've ..." lists, never break a word, describe a "Contact" page without the word)
+- [x] Default style guide = new `docs/ai/style-guide.md`; Admin → AI settings offers "Update to the new default style guide" only when the saved guide is an unedited older default (`isOldDefaultStyleGuide()` in `config.ts`; add the old text there whenever the default changes)
+- [x] Examples file is read again when it changes (mtime check); a message listing several completed tasks always gets the "I've ..." list example(s)
+- [x] Analyzer: split or disguised restricted words ("Con-tact", "C o n t a c t", "e-mail", "wh@tsapp", "P.a.y.P.a.l") are HIGH (`split-word` rule); "e-commerce", "follow-up" are not; "social media" alone is a low finding
+- [x] Polish: a split word in the AI answer triggers the retry (like any high issue); the answer with fewer split words wins; if one is left, `issuesLeft` shows it
+
 ## Editor version history (client-side only)
 - [x] `src/hooks/useVersionHistory.ts`: versions `{ id, text, source, createdAt }` in localStorage (max 20, the first is always kept); the current text is saved before any replacement (Accept polish, Fix all, template, handoff, restore); edits made after an AI action are saved as "Your edit"
 - [x] Undo bar after a replacement ("Polished version applied · Undo", 8 s); new text is typed with `execCommand("insertText")` so Ctrl/Cmd+Z works

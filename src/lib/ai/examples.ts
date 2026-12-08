@@ -1,5 +1,5 @@
 import "server-only";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 
@@ -22,14 +22,25 @@ const lineSchema = z.object({
   output: z.string().trim().min(1),
 });
 
-let cache: PolishExample[] | null = null;
+/** The parsed file and the modification time it was read at, so an edited file is read again. */
+let cache: { mtimeMs: number; examples: PolishExample[] } | null = null;
 
-/** The examples from the JSONL file, read once. Bad lines are skipped; a missing file gives none. */
+/**
+ * The examples from the JSONL file. Read again whenever the file changes (one cheap
+ * stat per request), so edits apply without a restart. Bad lines are skipped; a missing file gives none.
+ */
 export function getFileExamples(): PolishExample[] {
-  if (cache) return cache;
+  let mtimeMs = -1;
+  try {
+    mtimeMs = statSync(EXAMPLES_FILE).mtimeMs;
+  } catch {
+    // Missing file: the read below logs it.
+  }
+  if (cache && cache.mtimeMs === mtimeMs) return cache.examples;
+  let examples: PolishExample[];
   try {
     const lines = readFileSync(EXAMPLES_FILE, "utf8").split(/\r?\n/);
-    cache = lines.flatMap((line) => {
+    examples = lines.flatMap((line) => {
       if (!line.trim()) return [];
       try {
         const r = lineSchema.safeParse(JSON.parse(line));
@@ -40,9 +51,10 @@ export function getFileExamples(): PolishExample[] {
     });
   } catch (err) {
     console.error("Could not read the polish examples:", err instanceof Error ? err.message : err);
-    cache = [];
+    examples = [];
   }
-  return cache;
+  cache = { mtimeMs, examples };
+  return examples;
 }
 
 const STOPWORDS = new Set(
@@ -65,16 +77,42 @@ function overlap(a: Set<string>, b: Set<string>): number {
 /** Approved examples from the database win when the scores are this close. */
 const DB_BONUS = 0.05;
 
+const DONE_VERBS =
+  "done|did|complete|completed|add|added|update|updated|fix|fixed|create|created|change|changed|set ?up|built|build|connect|connected|make|made|remove|removed|replace|replaced|upload|uploaded|install|installed|design|designed|edit|edited|move|moved|adjust|adjusted|link|linked";
+
+/** "I have done ...", "i've updated ...", "I fixed ...": one completed task. */
+const DONE_TASK = new RegExp(
+  String.raw`\bi\s*(?:have|'ve|’ve|ve)\s+(?:also\s+|already\s+|now\s+)?(?:${DONE_VERBS})\b|\bi\s+(?:did|completed|added|updated|fixed|created|changed|built|connected|made|removed|replaced|uploaded|installed|designed|edited|moved|adjusted|linked)\b`,
+  "gi",
+);
+
+/** A message that reports several completed tasks: two or more "I have done ..." parts. */
+export function isTaskList(message: string): boolean {
+  return (message.match(DONE_TASK)?.length ?? 0) >= 2;
+}
+
+/** An example whose answer is a numbered list of "I've ..." points (the message-rules format). */
+function isTaskListAnswer(output: string): boolean {
+  return (output.match(/^\s*\d+[.)]\s+I['’]ve\b/gim)?.length ?? 0) >= 2;
+}
+
+/** Larger than any word-overlap score, so a task list always gets a list-format example. */
+const LIST_FORMAT_BONUS = 1;
+
 /**
  * The `n` examples most similar to the message, from the file and from approved
  * database examples. Ties go to the database (the admin's own corrections).
+ * A message listing several completed tasks always gets the "I've ..." list examples first.
  */
 export function pickExamples(message: string, n: number, dbExamples: PolishExample[] = []): PolishExample[] {
   if (n <= 0) return [];
   const words = wordSet(message);
+  const taskList = isTaskList(message);
+  const score = (e: PolishExample) =>
+    overlap(words, wordSet(e.input)) + (taskList && isTaskListAnswer(e.output) ? LIST_FORMAT_BONUS : 0);
   const scored = [
-    ...dbExamples.map((e) => ({ e, score: overlap(words, wordSet(e.input)) + DB_BONUS })),
-    ...getFileExamples().map((e) => ({ e, score: overlap(words, wordSet(e.input)) })),
+    ...dbExamples.map((e) => ({ e, score: score(e) + DB_BONUS })),
+    ...getFileExamples().map((e) => ({ e, score: score(e) })),
   ];
   const seen = new Set<string>();
   return scored

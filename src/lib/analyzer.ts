@@ -3,6 +3,7 @@ import {
   RULES,
   SEVERITY_RANK,
   SEVERITY_WEIGHT,
+  SPLIT_WORD_RULE_ID,
   type Category,
   type Rule,
   type Severity,
@@ -111,6 +112,7 @@ export function analyzeMessage(text: string, customWords: string[] = [], config:
       for (const m of text.matchAll(re)) {
         const match = m[0].trim();
         if (!match || ALLOWLIST.some((a) => a.test(match))) continue;
+        if (rule.accept && !rule.accept(match)) continue;
         const start = (m.index ?? 0) + m[0].indexOf(match);
         raw.push({
           ruleId: rule.id,
@@ -128,10 +130,12 @@ export function analyzeMessage(text: string, customWords: string[] = [], config:
     }
   }
 
-  // Resolve overlaps: keep highest severity, then longest match.
+  // Resolve overlaps: keep highest severity (a split word first, so its reason is shown), then longest match.
+  const splitFirst = (f: Finding) => (f.ruleId === SPLIT_WORD_RULE_ID ? 1 : 0);
   raw.sort(
     (a, b) =>
       SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity] ||
+      splitFirst(b) - splitFirst(a) ||
       b.end - b.start - (a.end - a.start) ||
       a.start - b.start,
   );

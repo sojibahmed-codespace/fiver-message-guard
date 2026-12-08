@@ -22,7 +22,7 @@ There is no test framework. Verify changes by running the app (or a small script
 ## Map
 | Path | What it is |
 | --- | --- |
-| `src/lib/rules.ts` | Built-in policy rules (regex, severity high/medium/low, category, reason, suggestion) |
+| `src/lib/rules.ts` | Built-in policy rules (regex, severity high/medium/low, category, reason, suggestion, optional `accept` check). The `split-word` rule catches restricted words broken up to dodge the filter ("Con-tact", "e-mail"). |
 | `src/lib/analyzer.ts` | `analyzeMessage(text, customWords, config)`: finds issues and computes the risk score. Also handles custom rules from the DB (`PolicyConfig`). |
 | `src/lib/writing.ts` | Grammar rules. Spelling runs in `src/workers/spell.worker.ts` (nspell, `public/dict`). |
 | `src/lib/templates.ts` | Seed templates and categories, `{{placeholder}}` variables, `fillTemplate` |

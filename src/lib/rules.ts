@@ -35,6 +35,8 @@ export interface Rule {
   patterns: RegExp[];
   reason: string;
   suggestion: string;
+  /** Optional extra check on each match; matches it returns false for are skipped. */
+  accept?: (match: string) => boolean;
 }
 
 export const CATEGORY_INFO: Record<Category, { title: string; description: string }> = {
@@ -129,6 +131,61 @@ function fuzzy(...words: string[]): RegExp {
   return re;
 }
 
+/**
+ * Restricted words people break up or disguise to get past Fiverr's filter
+ * ("Con-tact", "C o n t a c t", "e-mail", "wh@tsapp", "P.a.y.P.a.l").
+ * Longer words first, so "paypal" is tried before "pay".
+ */
+const SPLIT_WORDS = [
+  "whatsapp", "instagram", "facebook", "linkedin", "telegram", "payoneer", "feedback", "hotmail", "outlook",
+  "discord", "payment", "bitcoin", "contact", "paypal", "cashapp", "review", "rating", "crypto", "skrill",
+  "yahoo", "gmail", "email", "skype", "venmo", "zelle", "phone", "money", "bank", "zoom", "pay",
+];
+
+/**
+ * What is put between the letters: spaces, or dots, hyphens, underscores and other symbols
+ * (not both in one gap, so "pay. Pal" across two sentences isn't caught; never line breaks).
+ */
+const SPLIT_SEP = String.raw`[ \t]{1,2}|[._\-*'’+~|/\\,:;=]{1,2}`;
+/** Symbols and digits used in place of letters. */
+const SPLIT_LETTER: Record<string, string> = {
+  a: "[a@4]",
+  b: "[b8]",
+  e: "[e3€]",
+  g: "[g9]",
+  i: "[i1!|]",
+  l: "[l1|]",
+  o: "[o0]",
+  s: "[s$5]",
+  t: "[t7+]",
+};
+
+function splitWordPattern(): RegExp {
+  const parts = SPLIT_WORDS.map((w) =>
+    w
+      .split("")
+      .map((c) => SPLIT_LETTER[c] ?? c)
+      .join(`(?:${SPLIT_SEP})?`),
+  );
+  const re = new RegExp(`(?<![a-z0-9@$])(?:${parts.join("|")})(?![a-z0-9])`, "gi");
+  KEYWORDS.set(re, ["Con-tact", "C o n t a c t", "e-mail", "wh@tsapp", "P.a.y.P.a.l"]);
+  return re;
+}
+
+/**
+ * True when a restricted word was really broken up or disguised: it has a symbol or digit
+ * inside ("e-mail", "wh@tsapp"), or is spread over 3+ pieces ("C o n t a c t") or has a
+ * one-letter piece ("e mail"). Two normal words like "feed back" don't count.
+ */
+export function isSplitWord(match: string): boolean {
+  const m = match.toLowerCase().trim();
+  if (/[^a-z\s]/.test(m)) return true;
+  const pieces = m.split(/\s+/);
+  return pieces.length >= 3 || (pieces.length === 2 && pieces.some((p) => p.length === 1));
+}
+
+export const SPLIT_WORD_RULE_ID = "split-word";
+
 /** Plain whole-word / phrase match (spaces allow any whitespace). */
 function words(...list: string[]): RegExp {
   const parts = list.map((w) => esc(w).replace(/ /g, "\\s+"));
@@ -140,6 +197,19 @@ function words(...list: string[]): RegExp {
 /* ------------------------------------------------------------------ */
 
 export const RULES: Rule[] = [
+  // ---------------- Split / disguised words ----------------
+  // First in the list: when it covers the same text as another high rule, its reason is shown.
+  {
+    id: SPLIT_WORD_RULE_ID,
+    category: "account",
+    severity: "high",
+    label: "Split or disguised word",
+    patterns: [splitWordPattern()],
+    accept: isSplitWord,
+    reason: "Splitting a word to hide it looks like you're dodging Fiverr's filter.",
+    suggestion: "Write the word normally, or better, rephrase without it. For a page name like “Contact”, say “the inquiry page”.",
+  },
+
   // ---------------- Payment ----------------
   {
     id: "payment-providers",
@@ -297,6 +367,15 @@ export const RULES: Rule[] = [
     ],
     reason: "Asks for a call or to connect on social media, which can move the conversation off Fiverr.",
     suggestion: "Say “Let's discuss it here in the Fiverr inbox.” Say “social platforms” instead of “social media”.",
+  },
+  {
+    id: "offplatform-social-media",
+    category: "offplatform",
+    severity: "low",
+    label: "“Social media” mention",
+    patterns: [words("social media")],
+    reason: "Fiverr's filter often flags “social media”, because it can sound like an invite to connect somewhere else.",
+    suggestion: "Say “social platforms” instead, e.g. “the social platform links”.",
   },
   {
     id: "offplatform-phrases",
@@ -514,6 +593,9 @@ export const NATURAL_ALTERNATIVES: Record<string, string> = {
 export function naturalAlternative(match: string): string | undefined {
   const key = match.toLowerCase().replace(/\s+/g, " ").trim();
   if (NATURAL_ALTERNATIVES[key]) return NATURAL_ALTERNATIVES[key];
+  // A split word ("Con-tact", "e-mail"): look up the word itself.
+  const joined = key.replace(/[^a-z]/g, "");
+  if (joined !== key && NATURAL_ALTERNATIVES[joined]) return NATURAL_ALTERNATIVES[joined];
   if (/\bcall\b/.test(key)) return NATURAL_ALTERNATIVES.call;
   if (/\bsocial media\b/.test(key)) return NATURAL_ALTERNATIVES["social media"];
   return undefined;
