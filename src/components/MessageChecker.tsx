@@ -405,14 +405,19 @@ export default function MessageChecker({
     }
   }
 
-  function acceptAiPolish() {
+  /** Applies the suggestion, or only the changes the user chose (`chosen`, the composed text). */
+  function acceptAiPolish(chosen?: string) {
     if (!aiPolish) return;
+    const next = chosen ?? aiPolish.text;
     if (
       text.trim() !== aiPolish.original &&
       !window.confirm("Your message changed after this suggestion was written. Replace it with the suggestion?")
     )
       return;
-    replaceText(aiPolish.text, { source: "polish", undo: "Polished version applied" });
+    replaceText(next, {
+      source: "polish",
+      undo: next === aiPolish.text ? "Polished version applied" : "Chosen changes applied",
+    });
     setAiPolish(null);
     setAiError(null);
   }

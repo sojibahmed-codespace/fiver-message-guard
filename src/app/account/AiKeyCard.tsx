@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { ConfirmForm, PasswordInput } from "@/components/admin/ui";
-import { buttonCls, cardCls, inputCls } from "@/components/admin/styles";
+import { buttonCls, inputCls } from "@/components/admin/styles";
 import {
   loadUserKeyModels,
   removeUserKeyAction,
@@ -350,8 +350,8 @@ function SavedKey({ saved, usage }: { saved: SavedKeyView; usage: { today: Usage
 
 export default function AiKeyCard({ saved, usage }: { saved: SavedKeyView | null; usage: { today: Usage; month: Usage } }) {
   return (
-    <section id="ai-key" className={`${cardCls} mb-6 scroll-mt-20 p-5`}>
-      <h2 className="font-semibold">Your AI key</h2>
+    <section id="ai-key" className="scroll-mt-6 rounded-[20px] bg-white p-5 shadow-[0_10px_40px_-12px_rgba(0,0,0,0.18)] ring-1 ring-black/[0.04] sm:p-6 dark:bg-neutral-900 dark:ring-white/10">
+      <h2 className="text-lg font-bold tracking-tight">Your AI key</h2>
       <p className="mb-4 mt-1 text-xs text-neutral-500">
         Use your own free AI key for “Polish with AI” and the reply assistant, without the site&apos;s daily limit.
       </p>
