@@ -23,3 +23,28 @@ export const SpinnerIcon = () => (
     <path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
   </svg>
 );
+
+/* Redesigned home page */
+export const SparkleIcon = ({ size = 16 }: { size?: number }) =>
+  I(<><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" /><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" /></>, size);
+export const ChatIcon = () => I(<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />, 18);
+export const ChatsIcon = () => I(<><path d="M17 9a6 6 0 0 1-8.7 5.3L5 15.5l.9-3A6 6 0 1 1 17 9z" /><path d="M9.5 18.5a6 6 0 0 0 8.2.8l3.3 1.2-.9-3A6 6 0 0 0 19 10" /></>, 18);
+export const InfoIcon = () => I(<><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></>, 16);
+export const ArrowRightIcon = () => I(<path d="M5 12h14M13 6l6 6-6 6" />, 16);
+export const BarsIcon = () => (
+  <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden className="text-emerald-600">
+    <rect x="3" y="12" width="4.5" height="9" rx="1.2" fill="currentColor" opacity=".55" />
+    <rect x="9.75" y="7" width="4.5" height="14" rx="1.2" fill="currentColor" opacity=".8" />
+    <rect x="16.5" y="3" width="4.5" height="18" rx="1.2" fill="currentColor" />
+  </svg>
+);
+export const AlertTriangleIcon = ({ size = 18 }: { size?: number }) =>
+  I(<><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><path d="M12 9v4M12 17h.01" /></>, size);
+export const AlertCircleIcon = ({ size = 18 }: { size?: number }) =>
+  I(<><circle cx="12" cy="12" r="10" /><path d="M12 8v4M12 16h.01" /></>, size);
+export const PenIcon = ({ size = 18 }: { size?: number }) => I(<><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></>, size);
+export const GearIcon = () =>
+  I(<><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></>, 18);
+export const SlidersIcon = () => I(<><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></>, 14);
+export const LightbulbIcon = () => I(<><path d="M9 18h6M10 22h4" /><path d="M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z" /></>, 26);
+export const LockIcon = () => I(<><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></>, 14);

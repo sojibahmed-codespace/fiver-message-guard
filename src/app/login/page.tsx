@@ -21,21 +21,14 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           {error}
         </p>
       )}
+      <div className="mt-2">
+        <LoginForm next={next ?? ""} />
+        <p className="mt-3 text-center text-xs text-neutral-500">
+          Passwords are for accounts that set one on their account page.
+        </p>
+      </div>
+      <OrDivider />
       {isSupabaseConfigured() && <GoogleButton next={next ?? ""} />}
-      <details className="group mt-1">
-        <summary className="cursor-pointer list-none">
-          <OrDivider />
-          <p className="-mt-2 text-center text-xs text-neutral-500 group-open:hidden">
-            <span className="underline underline-offset-2 hover:text-neutral-800 dark:hover:text-neutral-200">Sign in with email and password</span>
-          </p>
-        </summary>
-        <div className="mt-2">
-          <LoginForm next={next ?? ""} />
-          <p className="mt-3 text-center text-xs text-neutral-500">
-            Passwords are for accounts that set one on their account page.
-          </p>
-        </div>
-      </details>
       <p className="mt-6 text-center text-xs text-neutral-500">
         <Link href="/" className="hover:text-neutral-800 dark:hover:text-neutral-200">← Back to the site</Link>
       </p>
