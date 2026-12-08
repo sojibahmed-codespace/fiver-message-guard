@@ -14,6 +14,7 @@ import { checkAndCount, refundUse } from "@/lib/ai/limits";
 import { buildTemplatePrompt } from "@/lib/ai/prompts";
 import { AiError, generate } from "@/lib/ai/provider";
 import { aiErrorInfo, generateChecked, normalize, parseJsonAnswer } from "@/lib/ai/run";
+import { usageColumns } from "@/lib/ai/usage";
 import { CATEGORY_INFO, type Category } from "@/lib/rules";
 import { VARIABLES, fillTemplate } from "@/lib/templates";
 import { firstError, refreshSite, str, type FormState } from "./action-utils";
@@ -62,7 +63,8 @@ export async function saveAiSettings(_: FormState, fd: FormData): Promise<FormSt
     logRetentionDays: str(fd, "logRetentionDays"),
   });
   if (!parsed.success) return { error: firstError(parsed.error) };
-  const value: AiSettings = parsed.data;
+  // Keep the settings this form doesn't show (the free-tier limits on the usage page).
+  const value: AiSettings = { ...(await getAiSettings()), ...parsed.data };
   const db = await getDb();
   await db
     .insert(schema.settings)
@@ -71,6 +73,31 @@ export async function saveAiSettings(_: FormState, fd: FormData): Promise<FormSt
   // The AI buttons on the public pages appear or disappear with "enabled".
   refreshSite();
   return { ok: value.enabled ? "AI settings saved. AI is on." : "AI settings saved. AI is off: the AI buttons are hidden on the site." };
+}
+
+const quotaFormSchema = z.object({
+  freeRpm: whole("Requests per minute", L.freeRpm),
+  freeRpd: whole("Requests per day", L.freeRpd),
+  freeTpm: whole("Tokens per minute", L.freeTpm),
+});
+
+/** Saves the provider's free-tier limits (used by the AI usage page for its 80% warnings). */
+export async function saveAiQuota(_: FormState, fd: FormData): Promise<FormState> {
+  await requireAdmin();
+  const parsed = quotaFormSchema.safeParse({
+    freeRpm: str(fd, "freeRpm"),
+    freeRpd: str(fd, "freeRpd"),
+    freeTpm: str(fd, "freeTpm"),
+  });
+  if (!parsed.success) return { error: firstError(parsed.error) };
+  const value: AiSettings = { ...(await getAiSettings()), ...parsed.data };
+  const db = await getDb();
+  await db
+    .insert(schema.settings)
+    .values({ key: "ai", value })
+    .onConflictDoUpdate({ target: schema.settings.key, set: { value } });
+  refreshAiPages();
+  return { ok: "Free-tier limits saved." };
 }
 
 export type TestResult = { ok: true; ms: number; model: string } | { ok: false; error: string };
@@ -92,6 +119,7 @@ export async function testAiConnection(): Promise<TestResult> {
       maxOutputTokens: 16,
       temperature: 0,
       timeoutMs: 20_000,
+      kind: "test",
     });
     return { ok: true, ms: Date.now() - started, model: env.model };
   } catch (err) {
@@ -323,6 +351,7 @@ export async function draftTemplate(input: { description: string; categoryId: st
       },
       output: best.text,
       passedCheck: best.serious.length === 0,
+      ...usageColumns(best.usage),
     });
     refreshAiPages();
     return {

@@ -10,6 +10,7 @@ import { AI_MAX_DETAILS, AI_MAX_MESSAGE, REPLY_INTENT_IDS, REPLY_LENGTH_IDS, REP
 import { checkAndCount, refundUse } from "@/lib/ai/limits";
 import { buildReplyPrompt } from "@/lib/ai/prompts";
 import { aiErrorResponse, fail, generateChecked, limitResponse, parseBody, type CheckedAnswer } from "@/lib/ai/run";
+import { usageColumns } from "@/lib/ai/usage";
 
 /** Up to two AI calls of at most 30 seconds each. */
 export const maxDuration = 60;
@@ -97,6 +98,7 @@ export async function POST(req: Request) {
         },
         output: best.text,
         passedCheck: best.serious.length === 0,
+        ...usageColumns(best.usage),
       })
       .returning({ id: schema.aiLogs.id });
 

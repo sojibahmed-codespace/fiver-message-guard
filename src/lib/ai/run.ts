@@ -4,6 +4,7 @@ import { z } from "zod";
 import { analyzeMessage, type Finding, type PolicyConfig } from "@/lib/analyzer";
 import { buildRetryPrompt, type Prompt } from "./prompts";
 import { AI_TIMEOUT_MS, AiError, generate } from "./provider";
+import { addCall, emptyUsage, type CallUsage } from "./usage";
 
 /**
  * Shared by the AI API routes: one checked AI answer (generate → parse → re-check with
@@ -25,6 +26,8 @@ export type CheckedAnswer<T extends AiText = AiText> = T & {
   /** High and medium issues our analyzer still finds in the text. */
   serious: Finding[];
   retried: boolean;
+  /** Tokens, time and provider calls of both tries together (save with usageColumns()). */
+  usage: CallUsage;
 };
 
 export interface CheckedOptions<T extends AiText = AiText> {
@@ -48,9 +51,18 @@ export interface CheckedOptions<T extends AiText = AiText> {
 export async function generateChecked<T extends AiText = AiText>(prompt: Prompt, opts: CheckedOptions<T>): Promise<CheckedAnswer<T>> {
   const started = Date.now();
   const parse = opts.parse ?? (parseAiOutput as unknown as (raw: string) => T);
+  let usage = emptyUsage();
   const attempt = async (p: Prompt, timeoutMs: number) => {
-    const raw = await generate({ ...p, json: true, timeoutMs, temperature: opts.temperature, maxOutputTokens: opts.maxOutputTokens });
-    const out = parse(raw);
+    const res = await generate({
+      ...p,
+      json: true,
+      timeoutMs,
+      temperature: opts.temperature,
+      maxOutputTokens: opts.maxOutputTokens,
+      kind: opts.label,
+    });
+    usage = addCall(usage, res);
+    const out = parse(res.text);
     const left = analyzeMessage(opts.checkText ? opts.checkText(out) : out.text, opts.customWords ?? [], opts.policy).findings;
     return { ...out, serious: left.filter((f) => f.severity !== "low") };
   };
@@ -68,7 +80,7 @@ export async function generateChecked<T extends AiText = AiText>(prompt: Prompt,
       logAiError(opts.label, err);
     }
   }
-  return { ...best, retried };
+  return { ...best, retried, usage };
 }
 
 /* ------------------------------------------------------------------ */

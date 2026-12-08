@@ -13,6 +13,9 @@ export const AI_SETTINGS_LIMITS = {
   maxExamples: { min: 0, max: 10 },
   styleGuide: { max: 2000 },
   logRetentionDays: { min: 7, max: 365 },
+  freeRpm: { min: 1, max: 100_000 },
+  freeRpd: { min: 1, max: 10_000_000 },
+  freeTpm: { min: 1, max: 100_000_000 },
 } as const;
 
 /** What the seller wants to say. Ids are stored in ai_logs.context, so don't rename them. */

@@ -67,6 +67,16 @@ export interface AiSettings {
   maxExamples: number;
   /** AI log entries still waiting for review ("new") are deleted after this many days. */
   logRetentionDays: number;
+  /*
+   * The provider's free-tier limits, as the admin entered them. Only used by the
+   * "AI usage" page to warn at 80%; they don't block requests.
+   */
+  /** Requests per minute. */
+  freeRpm: number;
+  /** Requests per day (Google resets at midnight Pacific). */
+  freeRpd: number;
+  /** Tokens per minute. */
+  freeTpm: number;
 }
 
 /** From docs/ai/style-guide.md. Used until the admin saves their own (an empty saved value stays empty). */
@@ -86,6 +96,10 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   styleGuide: DEFAULT_STYLE_GUIDE,
   maxExamples: 5,
   logRetentionDays: 30,
+  // Gemini Flash-Lite free tier at the time of writing; check yours in Google AI Studio.
+  freeRpm: 15,
+  freeRpd: 1000,
+  freeTpm: 250_000,
 };
 
 const d = DEFAULT_AI_SETTINGS;
@@ -99,6 +113,9 @@ export const aiSettingsSchema = z
     styleGuide: z.string().max(4000).catch(d.styleGuide),
     maxExamples: z.number().int().min(0).max(20).catch(d.maxExamples),
     logRetentionDays: z.number().int().min(1).max(3650).catch(d.logRetentionDays),
+    freeRpm: z.number().int().min(1).max(1_000_000).catch(d.freeRpm),
+    freeRpd: z.number().int().min(1).max(100_000_000).catch(d.freeRpd),
+    freeTpm: z.number().int().min(1).max(1_000_000_000).catch(d.freeTpm),
   })
   .catch(d);
 

@@ -21,6 +21,7 @@ const GROUPS: { title?: string; links: NavLink[] }[] = [
     title: "AI",
     links: [
       { href: "/admin/ai", label: "AI settings", icon: "M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2zM19 3v4M17 5h4", exact: true },
+      { href: "/admin/ai/usage", label: "AI usage", icon: "M3 3v18h18M8 17V11M13 17V7M18 17v-4" },
       { href: "/admin/ai/logs", label: "AI log", icon: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" },
       { href: "/admin/ai/examples", label: "Examples", icon: "M9 11l3 3 8-8M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9" },
     ],

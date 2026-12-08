@@ -93,6 +93,12 @@ Settings (existing `settings` table), key `ai`: `{ enabled, perUserDailyLimit (2
 - [x] Account page (`/account`): show the user's AI uses left today ("Unlimited" for admins)
 - [x] Privacy cleanup: unreviewed (`new`) logs older than `logRetentionDays` are deleted, at most once a day, when an admin opens the AI log
 
+## AI usage tracking
+- [x] DB: `ai_logs` gets `input_tokens`, `output_tokens`, `thinking_tokens`, `total_tokens`, `duration_ms`, `model`, `api_calls` (2 when retried); failed provider calls (429, timeout, error) go to the new `ai_errors` table
+- [x] `provider.ts` returns usage (Gemini `usageMetadata`, OpenAI-compatible `usage`) and duration; retries add to the entry's totals
+- [x] Admin `/admin/ai/usage`: today's requests vs. the free-tier daily limit (resets at midnight Pacific, shown in local time), last-minute requests/tokens, 80% warnings, tokens today, averages per kind, 14-day bar charts, 20 newest requests, "Google rate limit reached" count, thinking hint
+- [x] Free-tier limits (`freeRpm`, `freeRpd`, `freeTpm`) in the `ai` settings key
+
 ## Editor version history (client-side only)
 - [x] `src/hooks/useVersionHistory.ts`: versions `{ id, text, source, createdAt }` in localStorage (max 20, the first is always kept); the current text is saved before any replacement (Accept polish, Fix all, template, handoff, restore); edits made after an AI action are saved as "Your edit"
 - [x] Undo bar after a replacement ("Polished version applied · Undo", 8 s); new text is typed with `execCommand("insertText")` so Ctrl/Cmd+Z works

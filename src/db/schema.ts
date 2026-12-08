@@ -86,6 +86,36 @@ export const aiLogs = pgTable("ai_logs", {
   corrected: text("corrected"),
   /** "risky" or "safe" for the entry's input: set when a polish log is approved (from our rules) and for manual examples. */
   label: text("label").$type<AiLabel>(),
+  /* Usage, summed over every provider call this entry made (a retry is a second call). Null on older entries. */
+  inputTokens: integer("input_tokens"),
+  outputTokens: integer("output_tokens"),
+  /** "Thinking" tokens of reasoning models (Gemini thoughtsTokenCount, OpenAI reasoning_tokens). */
+  thinkingTokens: integer("thinking_tokens"),
+  totalTokens: integer("total_tokens"),
+  /** Time spent waiting for the provider, in milliseconds. */
+  durationMs: integer("duration_ms"),
+  model: text("model"),
+  /** Provider calls behind this entry: 1, or 2 when it was retried. Null on older entries (count as 1). */
+  apiCalls: integer("api_calls"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Provider calls that failed (rate limit, timeout, provider error). Kept apart from ai_logs so
+ * they never show up in the review list or the training data. Used by the admin "AI usage" page.
+ */
+export const aiErrors = pgTable("ai_errors", {
+  id: serial("id").primaryKey(),
+  /** "polish" | "reply" | "template" | "test" … */
+  kind: text("kind").notNull(),
+  /** AiError code: "rate_limited" | "timeout" | "provider_error". */
+  code: text("code").notNull(),
+  /** HTTP status from the provider, when there was one (429 = rate limited). */
+  httpStatus: integer("http_status"),
+  model: text("model"),
+  durationMs: integer("duration_ms"),
+  /** Short reason, never containing the API key. */
+  message: text("message").notNull().default(""),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -165,6 +195,10 @@ export const SCHEMA_SQL = [
     created_at timestamptz NOT NULL DEFAULT now()
   )`,
   `ALTER TABLE ai_logs ADD COLUMN IF NOT EXISTS label text CHECK (label IN ('safe', 'risky'))`,
+  ...["input_tokens", "output_tokens", "thinking_tokens", "total_tokens", "duration_ms", "api_calls"].map(
+    (c) => `ALTER TABLE ai_logs ADD COLUMN IF NOT EXISTS ${c} integer`,
+  ),
+  `ALTER TABLE ai_logs ADD COLUMN IF NOT EXISTS model text`,
   // Older databases allow kind 'fix' ("Fix with AI", now "Polish with AI") and may lack
   // 'example'. Update the check and rename the old rows once; it reads the constraint first,
   // so normal startups don't lock the table.
@@ -189,10 +223,21 @@ export const SCHEMA_SQL = [
     PRIMARY KEY (user_id, day)
   )`,
   `CREATE INDEX IF NOT EXISTS ai_usage_day_idx ON ai_usage (day)`,
+  `CREATE TABLE IF NOT EXISTS ai_errors (
+    id serial PRIMARY KEY,
+    kind text NOT NULL,
+    code text NOT NULL,
+    http_status integer,
+    model text,
+    duration_ms integer,
+    message text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS ai_errors_created_at_idx ON ai_errors (created_at DESC)`,
   // On Supabase, tables in the public schema are reachable through the Data API with the
   // public (publishable) key. Row Level Security with no policies blocks that access; the
   // app itself connects as the table owner through DATABASE_URL and is not affected.
-  ...["users", "categories", "templates", "custom_rules", "dictionary_words", "settings", "ai_logs", "ai_usage"].map(
+  ...["users", "categories", "templates", "custom_rules", "dictionary_words", "settings", "ai_logs", "ai_usage", "ai_errors"].map(
     (t) => `ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`,
   ),
 ];
