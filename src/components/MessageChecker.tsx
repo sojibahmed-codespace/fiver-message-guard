@@ -1,55 +1,36 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import dynamic from "next/dynamic";
 import { analyzeMessage, messageRanges, type Finding, type PolicyConfig } from "@/lib/analyzer";
 import type { Template, TemplateCategoryInfo } from "@/lib/templates";
 import type { Severity } from "@/lib/rules";
 import { grammarIssues, useSpelling, type WritingIssue } from "@/lib/writing";
-import TemplateBrowser from "@/components/TemplateBrowser";
+import { AI_KEY_ANCHOR, AI_MAX_MESSAGE } from "@/lib/ai/constants";
+import { handOff, takeHandoff } from "@/lib/handoff";
+import { TONE, type Tone } from "@/components/checker-styles";
+import { CopyIcon, CheckIcon, TrashIcon, ChevronIcon, SettingsIcon, BulbIcon, ShieldIcon, WandIcon, TemplateIcon, CloseIcon, CheckCircleIcon, SpinnerIcon } from "@/components/checker-icons";
+import type { AiPolish } from "@/components/AiPolishPanel";
+import { useMe } from "@/hooks/useMe";
+import { AddKeyLink, AiKeyBadge, rateAiAnswer, statusAfterAnswer, useAiStatus } from "@/components/AiShared";
+import { replaceTextareaValue, useVersionHistory, type Version, type VersionSource } from "@/hooks/useVersionHistory";
+import { RestoreIcon, UndoToast, VersionsButton, useUndoShortcut } from "@/components/VersionHistory";
 
-/** Key used by the /templates page to hand a message over to the checker. */
-export const HANDOFF_KEY = "fmg-handoff";
+/* Loaded only when first needed, so they aren't part of the page's first download. */
+const loadTemplateBrowser = () => import("@/components/TemplateBrowser");
+const loadAiPolishPanel = () => import("@/components/AiPolishPanel");
+const TemplateBrowser = dynamic(loadTemplateBrowser, {
+  ssr: false,
+  loading: () => <p className="p-6 text-sm text-neutral-500">Loading templates…</p>,
+});
+const AiPolishPanel = dynamic(loadAiPolishPanel, { ssr: false });
+const VersionsPanel = dynamic(() => import("@/components/VersionsPanel").then((m) => m.VersionsPanel), { ssr: false });
 
 /* ------------------------------------------------------------------ */
 /* Styling tokens                                                      */
 /* ------------------------------------------------------------------ */
 
-type Tone = Severity | "writing";
-
-const TONE: Record<Tone, { label: string; mark: string; markActive: string; pill: string; num: string; dot: string }> = {
-  high: {
-    label: "High",
-    mark: "bg-red-500/15 shadow-[inset_0_-2px_0_0_rgb(239_68_68)]",
-    markActive: "bg-red-500/30 shadow-[inset_0_-2px_0_0_rgb(239_68_68),0_0_0_2px_rgb(239_68_68/0.5)]",
-    pill: "bg-red-50 text-red-700 ring-red-200 dark:bg-red-500/10 dark:text-red-300 dark:ring-red-500/30",
-    num: "bg-red-500 text-white",
-    dot: "bg-red-500",
-  },
-  medium: {
-    label: "Medium",
-    mark: "bg-amber-400/20 shadow-[inset_0_-2px_0_0_rgb(245_158_11)]",
-    markActive: "bg-amber-400/40 shadow-[inset_0_-2px_0_0_rgb(245_158_11),0_0_0_2px_rgb(245_158_11/0.5)]",
-    pill: "bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-500/30",
-    num: "bg-amber-500 text-white",
-    dot: "bg-amber-500",
-  },
-  low: {
-    label: "Low",
-    mark: "bg-sky-400/15 shadow-[inset_0_-2px_0_0_rgb(56_189_248)]",
-    markActive: "bg-sky-400/35 shadow-[inset_0_-2px_0_0_rgb(56_189_248),0_0_0_2px_rgb(56_189_248/0.5)]",
-    pill: "bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-500/10 dark:text-sky-300 dark:ring-sky-500/30",
-    num: "bg-sky-500 text-white",
-    dot: "bg-sky-500",
-  },
-  writing: {
-    label: "Writing",
-    mark: "shadow-[inset_0_-2px_0_0_rgb(139_92_246)]",
-    markActive: "bg-violet-500/20 shadow-[inset_0_-2px_0_0_rgb(139_92_246),0_0_0_2px_rgb(139_92_246/0.45)]",
-    pill: "bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-500/10 dark:text-violet-300 dark:ring-violet-500/30",
-    num: "bg-violet-500 text-white",
-    dot: "bg-violet-500",
-  },
-};
 
 const VERDICT = {
   empty: { title: "Waiting for a message", sub: "Type or paste a message to check it.", color: "#a3a3a3" },
@@ -61,6 +42,10 @@ const VERDICT = {
 const WEIGHT: Record<Severity, number> = { high: 40, medium: 15, low: 3 };
 const WORDS_KEY = "fmg-custom-words";
 const DICT_KEY = "fmg-dictionary";
+/** The message in the editor, so a page refresh keeps it (this browser only). */
+const DRAFT_KEY = "fmg-draft";
+/** Earlier versions of the message (this browser only). */
+const VERSIONS_KEY = "fmg-versions";
 
 /* Both editor layers must share exactly these text metrics. */
 const EDITOR_TEXT = "px-4 py-4 text-[15px] leading-7 font-sans whitespace-pre-wrap break-words";
@@ -78,6 +63,7 @@ type Item = {
 
 type Filter = Tone | "all";
 
+
 /* ------------------------------------------------------------------ */
 
 interface Props {
@@ -87,9 +73,23 @@ interface Props {
   policyConfig: PolicyConfig;
   /** Words the admin marked as always spelled correctly. */
   siteDictionary: string[];
+  /** An AI key is configured and AI is turned on. */
+  aiAvailable?: boolean;
 }
 
-export default function MessageChecker({ templates, categories, policyConfig, siteDictionary }: Props) {
+export default function MessageChecker({
+  templates,
+  categories,
+  policyConfig,
+  siteDictionary,
+  aiAvailable = false,
+}: Props) {
+  // The page is static, so who is signed in comes from the browser (GET /api/me).
+  // While unknown, assume signed in: the AI request itself checks, and a 401 shows "Sign in".
+  const me = useMe();
+  const signedIn = me !== null;
+  // Which key AI uses for this user ("Your key" / "Site AI · N left"); loaded once they are signed in.
+  const [aiStatus, setAiStatus] = useAiStatus(aiAvailable && !!me);
   const [text, setText] = useState("");
   const [conversation, setConversation] = useState(false);
   const [customInput, setCustomInput] = useState("");
@@ -100,25 +100,49 @@ export default function MessageChecker({ templates, categories, policyConfig, si
   const [selected, setSelected] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
+  const [aiPolish, setAiPolish] = useState<AiPolish | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  /** The last AI error links to the account page ("Add your own key" / "Check it in your account"). */
+  const [aiErrorLink, setAiErrorLink] = useState<"add" | "check" | null>(null);
+  const [draftReady, setDraftReady] = useState(false);
+  const [showVersions, setShowVersions] = useState(false);
+  /** The last replacement, for "Undo". */
+  const [undo, setUndo] = useState<{ id: number; message: string; previous: string; applied: string } | null>(null);
+  const { versions, save: saveVersion, reset: resetVersions } = useVersionHistory(VERSIONS_KEY);
 
   const taRef = useRef<HTMLTextAreaElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
+  const aiPanelRef = useRef<HTMLDivElement>(null);
   const pendingSelection = useRef<[number, number] | null>(null);
 
   /* ---------- persisted settings ---------- */
   useEffect(() => {
+    let start = "";
     try {
-      const handoff = sessionStorage.getItem(HANDOFF_KEY);
-      if (handoff) {
-        sessionStorage.removeItem(HANDOFF_KEY);
-        setText(handoff);
-      }
+      start = localStorage.getItem(DRAFT_KEY) ?? "";
     } catch {}
+    const handoff = takeHandoff();
+    if (handoff?.text && handoff.text !== start) {
+      // A message from another page replaces the draft: keep the draft as a version first.
+      saveVersion(start);
+      if (handoff.source) saveVersion(handoff.text, handoff.source);
+      start = handoff.text;
+    }
+    setText(start);
+    setDraftReady(true);
     try {
       setCustomInput(localStorage.getItem(WORDS_KEY) ?? "");
       setDictionary(JSON.parse(localStorage.getItem(DICT_KEY) ?? "[]"));
     } catch {}
-  }, []);
+  }, [saveVersion]);
+  useEffect(() => {
+    if (!draftReady) return;
+    try {
+      if (text) localStorage.setItem(DRAFT_KEY, text);
+      else localStorage.removeItem(DRAFT_KEY);
+    } catch {}
+  }, [text, draftReady]);
   useEffect(() => {
     try {
       localStorage.setItem(WORDS_KEY, customInput);
@@ -151,9 +175,12 @@ export default function MessageChecker({ templates, categories, policyConfig, si
     [dictionary, siteDictionary],
   );
 
-  const policy = useMemo(() => analyzeMessage(text, customWords, policyConfig), [text, customWords, policyConfig]);
-  const { issues: spelling } = useSpelling(text, ignored, checkWriting);
-  const grammar = useMemo(() => (checkWriting ? grammarIssues(text) : []), [text, checkWriting]);
+  // The analysis and the highlights follow a deferred copy of the text, so typing never waits
+  // for them: React shows each keystroke first and re-runs the checks when it has time.
+  const deferredText = useDeferredValue(text);
+  const policy = useMemo(() => analyzeMessage(deferredText, customWords, policyConfig), [deferredText, customWords, policyConfig]);
+  const { issues: spelling } = useSpelling(deferredText, ignored, checkWriting);
+  const grammar = useMemo(() => (checkWriting ? grammarIssues(deferredText) : []), [deferredText, checkWriting]);
 
   const items: Item[] = useMemo(() => {
     const list: Item[] = policy.findings.map((f) => ({
@@ -206,7 +233,7 @@ export default function MessageChecker({ templates, categories, policyConfig, si
 
   const messages = useMemo(() => {
     if (!conversation) return [];
-    return messageRanges(text).map((r) => {
+    return messageRanges(deferredText).map((r) => {
       const fs = items.filter((f) => f.tone !== "writing" && f.start >= r.start && f.start < r.end);
       const worst: Severity | null = fs.some((f) => f.tone === "high")
         ? "high"
@@ -215,9 +242,9 @@ export default function MessageChecker({ templates, categories, policyConfig, si
           : fs.length
             ? "low"
             : null;
-      return { ...r, preview: text.slice(r.start, r.end), count: fs.length, worst };
+      return { ...r, preview: deferredText.slice(r.start, r.end), count: fs.length, worst };
     });
-  }, [conversation, text, items]);
+  }, [conversation, deferredText, items]);
 
   /* ---------- actions ---------- */
   function selectRange(start: number, end: number) {
@@ -236,11 +263,56 @@ export default function MessageChecker({ templates, categories, policyConfig, si
   }
 
   function replace(item: Item, value: string) {
-    const next = text.slice(0, item.start) + value + text.slice(item.end);
+    // The items can be one render behind the text (deferred); don't edit a range that moved.
+    if (text.slice(item.start, item.end) !== item.match) return;
     const caret = item.start + value.length;
-    pendingSelection.current = [caret, caret];
     setSelected(null);
-    setText(next);
+    // Typed into the textarea, so Ctrl/Cmd+Z can undo a single fix too.
+    if (replaceTextareaValue(taRef.current, value, item.start, item.end)) {
+      taRef.current?.setSelectionRange(caret, caret);
+      setCursor(caret);
+      return;
+    }
+    pendingSelection.current = [caret, caret];
+    setText(text.slice(0, item.start) + value + text.slice(item.end));
+  }
+
+  /**
+   * Every action that replaces the whole message goes through here: the current text is
+   * saved as a version first (so nothing is lost), the new text is typed into the textarea
+   * (so the browser's own undo works), and `source` records the new text as a version.
+   */
+  function replaceText(next: string, opts: { source?: VersionSource; undo?: string; caretAtStart?: boolean } = {}) {
+    const previous = text;
+    if (next === previous) return;
+    saveVersion(previous);
+    if (opts.source) saveVersion(next, opts.source);
+    setSelected(null);
+    if (!replaceTextareaValue(taRef.current, next)) {
+      pendingSelection.current = [next.length, next.length];
+      setText(next);
+    }
+    if (opts.caretAtStart) pendingSelection.current = [0, 0];
+    setUndo(opts.undo ? { id: Date.now(), message: opts.undo, previous, applied: next } : null);
+  }
+
+  function undoReplace() {
+    if (!undo) return;
+    replaceText(undo.previous);
+    setUndo(null);
+  }
+  const closeUndo = useCallback(() => setUndo(null), []);
+  const closeVersions = useCallback(() => setShowVersions(false), []);
+  useUndoShortcut(undo ? undoReplace : null);
+
+  // The Undo bar only makes sense while the replaced text is still there.
+  useEffect(() => {
+    if (undo && text !== undo.applied) setUndo(null);
+  }, [text, undo]);
+
+  function restoreVersion(v: Version, label: string) {
+    setShowVersions(false);
+    replaceText(v.text, { undo: `${label} restored` });
   }
 
   function fixAllWriting() {
@@ -250,17 +322,16 @@ export default function MessageChecker({ templates, categories, policyConfig, si
     for (const i of [...fixable].sort((a, b) => b.start - a.start)) {
       next = next.slice(0, i.start) + i.writing!.replacements[0] + next.slice(i.end);
     }
-    setSelected(null);
-    setText(next);
+    replaceText(next, { source: "fix-all", undo: "Spelling and grammar fixed" });
   }
 
   function applyTemplate(value: string) {
-    if (text.trim() && text !== value && !window.confirm("Replace your current message with this template?")) return;
-    pendingSelection.current = [0, 0];
-    setSelected(null);
-    setText(value);
+    // No confirm needed: the current message is kept in Versions.
     setShowTemplates(false);
+    replaceText(value, { source: "template", undo: "Template inserted", caretAtStart: true });
   }
+
+  const original = versions[0]?.source === "original" ? versions[0] : null;
 
   useEffect(() => {
     if (!showTemplates) return;
@@ -276,6 +347,93 @@ export default function MessageChecker({ templates, categories, policyConfig, si
   function addToDictionary(word: string) {
     setDictionary((d) => (d.includes(word.toLowerCase()) ? d : [...d, word.toLowerCase()]));
   }
+
+  /* ---------- AI ---------- */
+  // Polish works on any message, with or without policy issues.
+  const showAi = aiAvailable && !conversation && text.trim().length > 0;
+
+  async function requestAiPolish(message: string) {
+    if (aiLoading) return;
+    // Fetch the result panel's code while the AI is thinking.
+    void loadAiPolishPanel();
+    if (message.trim().length > AI_MAX_MESSAGE) {
+      setAiError(`Your message is too long for AI. The limit is ${AI_MAX_MESSAGE.toLocaleString("en-US")} characters.`);
+      return;
+    }
+    setAiLoading(true);
+    setAiError(null);
+    setAiErrorLink(null);
+    try {
+      const res = await fetch("/api/ai/polish", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message, customWords: customWords.filter((w) => w.length <= 60).slice(0, 100) }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || typeof data?.text !== "string") {
+        setAiError(
+          res.status === 401
+            ? "You're signed out. Sign in again to use AI."
+            : typeof data?.error === "string"
+              ? data.error
+              : "AI is busy right now. Please try again later.",
+        );
+        if (data?.code === "limit") {
+          setAiPolish((f) => (f ? { ...f, remaining: 0 } : f));
+          setAiStatus((s) => (s && s.source === "site" ? { ...s, remaining: 0 } : s));
+        }
+        setAiErrorLink(data?.addKey ? "add" : data?.code === "invalid_key" || data?.code === "quota" ? "check" : null);
+        return;
+      }
+      setAiStatus((s) => statusAfterAnswer(s, data));
+      setAiPolish({
+        id: data.id,
+        original: message.trim(),
+        text: data.text,
+        notes: typeof data.notes === "string" ? data.notes : "",
+        remaining: typeof data.remaining === "number" ? data.remaining : null,
+        keySource: data.keySource === "user" ? "user" : "site",
+        fellBack: data.fellBack === true,
+        rating: 0,
+      });
+    } catch {
+      setAiError("Couldn't reach the server. Check your connection and try again.");
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  function acceptAiPolish() {
+    if (!aiPolish) return;
+    if (
+      text.trim() !== aiPolish.original &&
+      !window.confirm("Your message changed after this suggestion was written. Replace it with the suggestion?")
+    )
+      return;
+    replaceText(aiPolish.text, { source: "polish", undo: "Polished version applied" });
+    setAiPolish(null);
+    setAiError(null);
+  }
+
+  function dismissAiPolish() {
+    setAiPolish(null);
+    setAiError(null);
+    setAiErrorLink(null);
+  }
+
+  async function rateAiPolish(rating: 1 | -1) {
+    if (!aiPolish) return;
+    const { id, rating: before } = aiPolish;
+    const set = (r: AiPolish["rating"]) => setAiPolish((f) => (f && f.id === id ? { ...f, rating: r } : f));
+    set(rating);
+    if (!(await rateAiAnswer(id, rating))) set(before);
+  }
+
+  // Bring a new suggestion into view (on phones the button is below the editor).
+  const aiPolishId = aiPolish?.id ?? null;
+  useEffect(() => {
+    if (aiPolishId !== null) aiPanelRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [aiPolishId]);
 
   const updateCursor = () => {
     const ta = taRef.current;
@@ -323,11 +481,24 @@ export default function MessageChecker({ templates, categories, policyConfig, si
             <div className="flex items-center gap-1">
               <button
                 onClick={() => setShowTemplates(true)}
+                onPointerEnter={() => void loadTemplateBrowser()}
+                onFocus={() => void loadTemplateBrowser()}
                 className="mr-1 flex items-center gap-1.5 rounded-md bg-emerald-50 px-2.5 py-1.5 text-[13px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/30 dark:hover:bg-emerald-500/20"
               >
                 <TemplateIcon />
                 Templates
               </button>
+              {versions.length > 1 && <VersionsButton count={versions.length} onClick={() => setShowVersions(true)} />}
+              {original && text !== original.text && (
+                <ToolbarButton
+                  aria-label="Back to original"
+                  title="Put your original message back (you can undo this)"
+                  onClick={() => replaceText(original.text, { undo: "Original restored" })}
+                >
+                  <RestoreIcon />
+                  <span className="hidden sm:inline">Back to original</span>
+                </ToolbarButton>
+              )}
               <ToolbarButton
                 aria-label="Copy message"
                 disabled={!text}
@@ -346,7 +517,10 @@ export default function MessageChecker({ templates, categories, policyConfig, si
                 aria-label="Clear message"
                 disabled={!text}
                 onClick={() => {
+                  // A new message starts a new history.
                   setText("");
+                  resetVersions();
+                  setUndo(null);
                   setSelected(null);
                   setCursor(null);
                   taRef.current?.focus();
@@ -363,7 +537,7 @@ export default function MessageChecker({ templates, categories, policyConfig, si
               Grammarly extension both work on this textarea. */}
           <div className="relative">
             <div aria-hidden className={`${EDITOR_TEXT} pointer-events-none absolute inset-0 text-transparent`}>
-              <Highlights text={text} items={items} active={active} />
+              <Highlights text={deferredText} items={items} active={active} />
               {"\n"}
             </div>
             <textarea
@@ -373,6 +547,7 @@ export default function MessageChecker({ templates, categories, policyConfig, si
                 setText(e.target.value);
                 setSelected(null);
                 setCursor(e.target.selectionStart);
+                if (!aiPolish) setAiError(null);
               }}
               onSelect={updateCursor}
               onClick={updateCursor}
@@ -403,6 +578,22 @@ export default function MessageChecker({ templates, categories, policyConfig, si
             </span>
           </div>
         </div>
+
+        {aiPolish && (
+          <AiPolishPanel
+            panelRef={aiPanelRef}
+            polish={aiPolish}
+            error={aiError}
+            errorLink={aiErrorLink}
+            loading={aiLoading}
+            customWords={customWords}
+            policyConfig={policyConfig}
+            onAccept={acceptAiPolish}
+            onRetry={() => requestAiPolish(aiPolish.original)}
+            onDismiss={dismissAiPolish}
+            onRate={rateAiPolish}
+          />
+        )}
 
         {/* Conversation breakdown */}
         {conversation && messages.length > 0 && (
@@ -506,14 +697,78 @@ export default function MessageChecker({ templates, categories, policyConfig, si
           <div className="min-w-0">
             <p className="font-semibold">{VERDICT[verdict].title}</p>
             <p className="text-sm text-neutral-500">{verdictSub}</p>
-            {counts.writing > 0 && (
-              <button
-                onClick={fixAllWriting}
-                className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm hover:bg-violet-700"
-              >
-                <WandIcon />
-                Fix all spelling &amp; grammar
-              </button>
+            {(counts.writing > 0 || showAi) && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {counts.writing > 0 && (
+                  <button
+                    onClick={fixAllWriting}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm hover:bg-violet-700"
+                  >
+                    <WandIcon />
+                    Fix all spelling &amp; grammar
+                  </button>
+                )}
+                {showAi &&
+                  (signedIn && aiStatus && !aiStatus.available ? (
+                    // AI isn't available with the site key for this user: they need their own key.
+                    aiStatus.canAddKey && (
+                      <Link
+                        href={AI_KEY_ANCHOR}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/30 dark:hover:bg-emerald-500/20"
+                      >
+                        <span aria-hidden>✨</span>
+                        Add your own key to use AI
+                      </Link>
+                    )
+                  ) : signedIn ? (
+                    <button
+                      onClick={() => requestAiPolish(text)}
+                      disabled={aiLoading}
+                      aria-busy={aiLoading}
+                      title="Rewrites your message in clear, natural English that follows Fiverr's rules. Sends your message to an AI service."
+                      className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1 text-xs font-medium text-white shadow-sm hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-75"
+                    >
+                      {aiLoading ? (
+                        <>
+                          <SpinnerIcon />
+                          Polishing…
+                        </>
+                      ) : (
+                        <>
+                          <span aria-hidden>✨</span>
+                          Polish with AI
+                        </>
+                      )}
+                    </button>
+                  ) : (
+                    <Link
+                      href="/login?next=/"
+                      onClick={() => {
+                        // Bring the message back after signing in.
+                        handOff(text);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/30 dark:hover:bg-emerald-500/20"
+                    >
+                      <span aria-hidden>✨</span>
+                      Sign in to use AI
+                    </Link>
+                  ))}
+                {showAi && signedIn && <AiKeyBadge status={aiStatus} />}
+              </div>
+            )}
+            {showAi && signedIn && !aiPolish && aiError && (
+              <p role="alert" className="mt-2 text-xs leading-5 text-red-600 dark:text-red-400">
+                {aiError}
+                {aiErrorLink && (
+                  <>
+                    {" "}
+                    <AddKeyLink>{aiErrorLink === "add" ? "Add your key" : "Open your account"}</AddKeyLink>
+                  </>
+                )}
+              </p>
+            )}
+            {showAi && signedIn && !aiPolish && !aiError && (
+              <p className="mt-1.5 text-[11px] leading-4 text-neutral-500">Polish with AI sends your message to an AI service.</p>
             )}
           </div>
         </div>
@@ -541,6 +796,8 @@ export default function MessageChecker({ templates, categories, policyConfig, si
               <div className="-mt-6 flex justify-center pb-10">
                 <button
                   onClick={() => setShowTemplates(true)}
+                  onPointerEnter={() => void loadTemplateBrowser()}
+                  onFocus={() => void loadTemplateBrowser()}
                   className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-50 dark:text-emerald-300 dark:ring-emerald-500/30 dark:hover:bg-emerald-500/10"
                 >
                   <TemplateIcon />
@@ -603,6 +860,11 @@ export default function MessageChecker({ templates, categories, policyConfig, si
           </div>
         </div>
       )}
+
+      {showVersions && (
+        <VersionsPanel versions={versions} current={text} onRestore={restoreVersion} onClose={closeVersions} />
+      )}
+      {undo && <UndoToast key={undo.id} message={undo.message} onUndo={undoReplace} onClose={closeUndo} />}
     </div>
   );
 }
@@ -826,22 +1088,3 @@ function Switch({ checked, onChange }: { checked: boolean; onChange: (v: boolean
     </button>
   );
 }
-
-/* ------------------------------ Icons ------------------------------ */
-
-const I = (d: React.ReactNode, size = 16) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    {d}
-  </svg>
-);
-const CopyIcon = () => I(<><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>, 14);
-const CheckIcon = () => I(<path d="M20 6 9 17l-5-5" />, 14);
-const TrashIcon = () => I(<><path d="M3 6h18" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></>, 14);
-const ChevronIcon = () => I(<path d="m6 9 6 6 6-6" />);
-const SettingsIcon = () => I(<><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" /></>);
-const BulbIcon = () => I(<><path d="M9 18h6M10 22h4" /><path d="M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z" /></>, 14);
-const ShieldIcon = () => I(<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />, 20);
-const WandIcon = () => I(<><path d="m15 4 5 5L9 20l-5-5z" /><path d="M14 6l4 4" /></>, 12);
-const TemplateIcon = () => I(<><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M7 8h10M7 12h10M7 16h6" /></>, 14);
-const CloseIcon = () => I(<path d="M18 6 6 18M6 6l12 12" />);
-const CheckCircleIcon = () => I(<><circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" /></>, 20);

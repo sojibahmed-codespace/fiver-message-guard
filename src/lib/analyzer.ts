@@ -3,6 +3,7 @@ import {
   RULES,
   SEVERITY_RANK,
   SEVERITY_WEIGHT,
+  SPLIT_WORD_RULE_ID,
   type Category,
   type Rule,
   type Severity,
@@ -91,26 +92,54 @@ export function toRule(c: CustomRuleInput): Rule | null {
   };
 }
 
-export function activeRules(config: PolicyConfig = {}): Rule[] {
+/** activeRules() per config object, so custom rule regexes are built once, not on every keystroke. */
+const rulesByConfig = new WeakMap<PolicyConfig, Rule[]>();
+const NO_CONFIG: PolicyConfig = {};
+
+export function activeRules(config: PolicyConfig = NO_CONFIG): Rule[] {
+  const known = rulesByConfig.get(config);
+  if (known) return known;
   const disabled = new Set(config.disabledRuleIds ?? []);
-  return [
+  const rules = [
     ...RULES.filter((r) => !disabled.has(r.id)),
     ...(config.customRules ?? []).map(toRule).filter((r): r is Rule => r !== null),
   ];
+  rulesByConfig.set(config, rules);
+  return rules;
 }
 
-export function analyzeMessage(text: string, customWords: string[] = [], config: PolicyConfig = {}): AnalysisResult {
-  const rules = activeRules(config);
-  const custom = customRule(customWords);
-  if (custom) rules.push(custom);
+/** The user's own blocked words as a rule, built once per word list. */
+let lastCustom: { key: string; rule: Rule | null } = { key: "", rule: null };
+function customRuleFor(words: string[]): Rule | null {
+  const key = words.join("\n");
+  if (key !== lastCustom.key) lastCustom = { key, rule: customRule(words) };
+  return lastCustom.rule;
+}
+
+/** A global ("g") version of each pattern, made once. Reused with lastIndex reset to 0. */
+const globalPatterns = new WeakMap<RegExp, RegExp>();
+function globalPattern(p: RegExp): RegExp {
+  if (p.flags.includes("g")) return p;
+  let g = globalPatterns.get(p);
+  if (!g) globalPatterns.set(p, (g = new RegExp(p.source, p.flags + "g")));
+  return g;
+}
+
+export function analyzeMessage(text: string, customWords: string[] = [], config: PolicyConfig = NO_CONFIG): AnalysisResult {
+  const custom = customRuleFor(customWords);
+  const rules = custom ? [...activeRules(config), custom] : activeRules(config);
 
   const raw: Finding[] = [];
   for (const rule of rules) {
     for (const pattern of rule.patterns) {
-      const re = new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : pattern.flags + "g");
-      for (const m of text.matchAll(re)) {
+      const re = globalPattern(pattern);
+      re.lastIndex = 0;
+      for (let m = re.exec(text); m; m = re.exec(text)) {
+        // A zero-length match must still move forward.
+        if (m[0] === "") re.lastIndex++;
         const match = m[0].trim();
         if (!match || ALLOWLIST.some((a) => a.test(match))) continue;
+        if (rule.accept && !rule.accept(match)) continue;
         const start = (m.index ?? 0) + m[0].indexOf(match);
         raw.push({
           ruleId: rule.id,
@@ -128,10 +157,12 @@ export function analyzeMessage(text: string, customWords: string[] = [], config:
     }
   }
 
-  // Resolve overlaps: keep highest severity, then longest match.
+  // Resolve overlaps: keep highest severity (a split word first, so its reason is shown), then longest match.
+  const splitFirst = (f: Finding) => (f.ruleId === SPLIT_WORD_RULE_ID ? 1 : 0);
   raw.sort(
     (a, b) =>
       SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity] ||
+      splitFirst(b) - splitFirst(a) ||
       b.end - b.start - (a.end - a.start) ||
       a.start - b.start,
   );

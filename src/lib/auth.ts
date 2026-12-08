@@ -5,7 +5,7 @@ import { eq, sql } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { getDb, schema } from "@/db";
 import type { Role } from "@/db/schema";
-import { SESSION_COOKIE, SESSION_DAYS, signSession, verifySession } from "./session-token";
+import { SESSION_COOKIE, SESSION_DAYS, SIGNED_IN_HINT_COOKIE, signSession, verifySession } from "./session-token";
 
 export interface User {
   id: number;
@@ -23,19 +23,32 @@ const userColumns = {
   role: schema.users.role,
 };
 
+/** Options for the "fmg_signed_in" UI hint cookie (not httpOnly on purpose; never used for security). */
+export const SIGNED_IN_HINT_OPTIONS = {
+  httpOnly: false,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: "lax",
+  path: "/",
+  maxAge: SESSION_DAYS * 24 * 60 * 60,
+} as const;
+
 export async function createSession(user: Pick<User, "id" | "email">) {
   const token = await signSession({ sub: String(user.id), email: user.email });
-  (await cookies()).set(SESSION_COOKIE, token, {
+  const jar = await cookies();
+  jar.set(SESSION_COOKIE, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
     maxAge: SESSION_DAYS * 24 * 60 * 60,
   });
+  jar.set(SIGNED_IN_HINT_COOKIE, "1", SIGNED_IN_HINT_OPTIONS);
 }
 
 export async function destroySession() {
-  (await cookies()).delete(SESSION_COOKIE);
+  const jar = await cookies();
+  jar.delete(SESSION_COOKIE);
+  jar.delete(SIGNED_IN_HINT_COOKIE);
 }
 
 /** The signed-in user, or null. Reads the role fresh from the database. */

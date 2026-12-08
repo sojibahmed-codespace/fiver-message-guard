@@ -134,8 +134,27 @@ export function useSpelling(text: string, ignored: Set<string>, enabled = true):
   const [version, setVersion] = useState(0);
   const [ready, setReady] = useState(false);
 
+  // Start the worker (and its ~500 KB dictionary download) on the first text, or when the
+  // browser is idle, never during page load.
+  const [started, setStarted] = useState(false);
+  const hasText = text.length > 0;
   useEffect(() => {
-    if (!enabled) return;
+    if (started || !enabled) return;
+    if (hasText) {
+      setStarted(true);
+      return;
+    }
+    const start = () => setStarted(true);
+    if ("requestIdleCallback" in window) {
+      const id = window.requestIdleCallback(start, { timeout: 8000 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const t = setTimeout(start, 3000);
+    return () => clearTimeout(t);
+  }, [started, enabled, hasText]);
+
+  useEffect(() => {
+    if (!enabled || !started) return;
     const w = new Worker(new URL("../workers/spell.worker.ts", import.meta.url));
     w.onmessage = (e: MessageEvent<{ id: number; results?: Record<string, string[] | null> }>) => {
       if (!e.data.results) return;
@@ -146,19 +165,19 @@ export function useSpelling(text: string, ignored: Set<string>, enabled = true):
     workerRef.current = w;
     w.postMessage({ id: ++reqId.current, words: [] }); // warm up dictionary
     return () => w.terminate();
-  }, [enabled]);
+  }, [enabled, started]);
 
   const tokens = enabled ? spellTokens(text) : [];
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !started) return;
     const t = setTimeout(() => {
       const unknown = [...new Set(tokens.map((t) => t.word))].filter((w) => !cache.current.has(w));
       if (unknown.length) workerRef.current?.postMessage({ id: ++reqId.current, words: unknown });
     }, 250);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, enabled]);
+  }, [text, enabled, started]);
 
   void version; // re-render trigger when results arrive
   const issues: WritingIssue[] = [];

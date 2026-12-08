@@ -6,6 +6,11 @@ import { jwtVerify, SignJWT } from "jose";
 
 export const SESSION_COOKIE = "fmg_session";
 export const SESSION_DAYS = 7;
+/**
+ * Readable by the browser ("1" while signed in), so static pages can show a loading avatar
+ * instead of flashing "Sign in". Only a UI hint: never use it to decide access.
+ */
+export const SIGNED_IN_HINT_COOKIE = "fmg_signed_in";
 
 export interface SessionPayload {
   sub: string; // user id

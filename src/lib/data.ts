@@ -1,9 +1,20 @@
 import "server-only";
 import { asc, eq } from "drizzle-orm";
+import { unstable_cache } from "next/cache";
 import { getDb, schema } from "@/db";
 import type { CustomRuleInput, PolicyConfig } from "@/lib/analyzer";
+import { CACHE_SECONDS, TAG, type CacheTag } from "@/lib/cache-tags";
 import type { Category, Severity } from "@/lib/rules";
 import type { Template, TemplateCategoryInfo } from "@/lib/templates";
+
+/**
+ * The public data is cached (Next's data cache) so pages don't query the database on every
+ * visit. Admin actions revalidate the matching tag (src/lib/cache-tags.ts) after a change.
+ * Results must be JSON-safe (no Dates).
+ */
+function cached<T>(key: string, tag: CacheTag, fn: () => Promise<T>): () => Promise<T> {
+  return unstable_cache(fn, [key], { tags: [tag], revalidate: CACHE_SECONDS });
+}
 
 /* ------------------------------------------------------------------ */
 /* Site settings                                                       */
@@ -24,31 +35,31 @@ export const DEFAULT_SETTINGS: SiteSettings = {
     "Professional messages for every stage of an order. Each one follows Fiverr's rules. Fill in the blanks, then copy it or open it in the checker.",
 };
 
-export async function getSettings(): Promise<SiteSettings> {
+export const getSettings = cached("site-settings", TAG.site, async (): Promise<SiteSettings> => {
   const db = await getDb();
   const [row] = await db.select().from(schema.settings).where(eq(schema.settings.key, "site"));
   return { ...DEFAULT_SETTINGS, ...((row?.value as Partial<SiteSettings>) ?? {}) };
-}
+});
 
-export async function getDisabledRuleIds(): Promise<string[]> {
+export const getDisabledRuleIds = cached("disabled-rules", TAG.policy, async (): Promise<string[]> => {
   const db = await getDb();
   const [row] = await db.select().from(schema.settings).where(eq(schema.settings.key, "disabledRules"));
   return Array.isArray(row?.value) ? (row.value as string[]) : [];
-}
+});
 
 /* ------------------------------------------------------------------ */
 /* Templates                                                           */
 /* ------------------------------------------------------------------ */
 
-export async function getCategories(): Promise<(TemplateCategoryInfo & { sortOrder: number })[]> {
+export const getCategories = cached("categories", TAG.templates, async (): Promise<(TemplateCategoryInfo & { sortOrder: number })[]> => {
   const db = await getDb();
   return db
     .select({ id: schema.categories.id, title: schema.categories.title, sortOrder: schema.categories.sortOrder })
     .from(schema.categories)
     .orderBy(asc(schema.categories.sortOrder), asc(schema.categories.title));
-}
+});
 
-export async function getPublishedTemplates(): Promise<Template[]> {
+export const getPublishedTemplates = cached("published-templates", TAG.templates, async (): Promise<Template[]> => {
   const db = await getDb();
   const rows = await db
     .select({
@@ -63,7 +74,7 @@ export async function getPublishedTemplates(): Promise<Template[]> {
     .where(eq(schema.templates.published, true))
     .orderBy(asc(schema.categories.sortOrder), asc(schema.templates.sortOrder), asc(schema.templates.title));
   return rows;
-}
+});
 
 /* ------------------------------------------------------------------ */
 /* Policy                                                              */
@@ -76,7 +87,7 @@ export function splitPhrases(phrases: string): string[] {
     .filter(Boolean);
 }
 
-export async function getCustomRules(): Promise<CustomRuleInput[]> {
+export const getCustomRules = cached("custom-rules", TAG.policy, async (): Promise<CustomRuleInput[]> => {
   const db = await getDb();
   const rows = await db.select().from(schema.customRules).where(eq(schema.customRules.enabled, true));
   return rows.map((r) => ({
@@ -88,18 +99,18 @@ export async function getCustomRules(): Promise<CustomRuleInput[]> {
     reason: r.reason,
     suggestion: r.suggestion,
   }));
-}
+});
 
 export async function getPolicyConfig(): Promise<PolicyConfig> {
   const [customRules, disabledRuleIds] = await Promise.all([getCustomRules(), getDisabledRuleIds()]);
   return { customRules, disabledRuleIds };
 }
 
-export async function getDictionary(): Promise<string[]> {
+export const getDictionary = cached("dictionary", TAG.dictionary, async (): Promise<string[]> => {
   const db = await getDb();
   const rows = await db.select({ word: schema.dictionaryWords.word }).from(schema.dictionaryWords).orderBy(asc(schema.dictionaryWords.word));
   return rows.map((r) => r.word);
-}
+});
 
 /** Everything the public checker needs, in one call. */
 export async function getPublicData() {

@@ -1,8 +1,9 @@
+import Image from "next/image";
 import Link from "next/link";
 import AdminNav from "@/components/admin/AdminNav";
 import { buttonCls } from "@/components/admin/styles";
 import { requireAdmin } from "@/lib/auth";
-import { Avatar } from "@/components/UserMenu";
+import { Avatar } from "@/components/Avatar";
 import { logout } from "../../auth/actions";
 
 export const metadata = { title: "Admin", robots: { index: false } };
@@ -14,7 +15,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       <header className="sticky top-0 z-30 border-b border-neutral-200 bg-white/85 backdrop-blur dark:border-neutral-800 dark:bg-neutral-950/85">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <Link href="/admin" className="flex items-center gap-2 font-semibold">
-            <span className="grid h-8 w-8 place-items-center rounded-lg bg-emerald-600 text-sm text-white">✓</span>
+            <Image src="/logo.png" alt="" width={32} height={32} unoptimized priority className="h-8 w-8 rounded-lg" />
             <span>Admin</span>
           </Link>
           <div className="flex items-center gap-2 text-sm">
@@ -31,7 +32,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           </div>
         </div>
       </header>
-      <div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[220px_minmax(0,1fr)] lg:py-8">
+      <div className="mx-auto grid max-w-7xl grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[220px_minmax(0,1fr)] lg:py-8">
         <aside className="lg:sticky lg:top-20 lg:self-start">
           <AdminNav />
         </aside>

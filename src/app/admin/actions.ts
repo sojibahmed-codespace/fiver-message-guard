@@ -8,29 +8,8 @@ import { getDb, schema } from "@/db";
 import { requireAdmin } from "@/lib/auth";
 import { DEFAULT_SETTINGS, getDisabledRuleIds } from "@/lib/data";
 import { CATEGORY_INFO, RULES } from "@/lib/rules";
-
-export type FormState = { error?: string; ok?: string } | undefined;
-
-/** Public pages read from the database, so refresh them after every change. */
-function refreshSite() {
-  revalidatePath("/", "layout");
-}
-
-function slugify(text: string) {
-  return (
-    text
-      .toLowerCase()
-      .normalize("NFKD")
-      .replace(/[^\w\s-]/g, "")
-      .trim()
-      .replace(/[\s_]+/g, "-")
-      .replace(/-+/g, "-")
-      .slice(0, 48) || "item"
-  );
-}
-
-const str = (fd: FormData, key: string) => String(fd.get(key) ?? "").trim();
-const firstError = (e: z.ZodError) => e.issues[0]?.message ?? "Please check the form.";
+import { firstError, refreshSite, slugify, str, type FormState } from "./action-utils";
+import { TAG } from "@/lib/cache-tags";
 
 /* ------------------------------------------------------------------ */
 /* Templates                                                           */
@@ -72,7 +51,7 @@ export async function saveTemplate(_: FormState, fd: FormData): Promise<FormStat
       sortOrder: Number(max) + 1,
     });
   }
-  refreshSite();
+  refreshSite(TAG.templates);
   redirect("/admin/templates?saved=1");
 }
 
@@ -80,7 +59,7 @@ export async function deleteTemplate(fd: FormData) {
   await requireAdmin();
   const db = await getDb();
   await db.delete(schema.templates).where(eq(schema.templates.id, str(fd, "id")));
-  refreshSite();
+  refreshSite(TAG.templates);
   revalidatePath("/admin/templates");
 }
 
@@ -91,7 +70,7 @@ export async function toggleTemplate(fd: FormData) {
     .update(schema.templates)
     .set({ published: sql`not ${schema.templates.published}`, updatedAt: new Date() })
     .where(eq(schema.templates.id, str(fd, "id")));
-  refreshSite();
+  refreshSite(TAG.templates);
   revalidatePath("/admin/templates");
 }
 
@@ -111,7 +90,7 @@ export async function createCategory(_: FormState, fd: FormData): Promise<FormSt
     .select({ max: sql<number>`coalesce(max(${schema.categories.sortOrder}), 0)` })
     .from(schema.categories);
   await db.insert(schema.categories).values({ id, title, sortOrder: Number(max) + 1 });
-  refreshSite();
+  refreshSite(TAG.templates);
   return { ok: `Added “${title}”.` };
 }
 
@@ -121,7 +100,7 @@ export async function renameCategory(fd: FormData) {
   if (title.length < 2) return;
   const db = await getDb();
   await db.update(schema.categories).set({ title }).where(eq(schema.categories.id, str(fd, "id")));
-  refreshSite();
+  refreshSite(TAG.templates);
 }
 
 export async function moveCategory(fd: FormData) {
@@ -135,7 +114,7 @@ export async function moveCategory(fd: FormData) {
   for (const [k, r] of rows.entries()) {
     if (r.sortOrder !== k) await db.update(schema.categories).set({ sortOrder: k }).where(eq(schema.categories.id, r.id));
   }
-  refreshSite();
+  refreshSite(TAG.templates);
 }
 
 export async function deleteCategory(_: FormState, fd: FormData): Promise<FormState> {
@@ -145,7 +124,7 @@ export async function deleteCategory(_: FormState, fd: FormData): Promise<FormSt
   const [{ n }] = await db.select({ n: count() }).from(schema.templates).where(eq(schema.templates.categoryId, id));
   if (n > 0) return { error: `This category still has ${n} template${n > 1 ? "s" : ""}. Move or delete them first.` };
   await db.delete(schema.categories).where(eq(schema.categories.id, id));
-  refreshSite();
+  refreshSite(TAG.templates);
   return { ok: "Category deleted." };
 }
 
@@ -179,7 +158,7 @@ export async function saveRule(_: FormState, fd: FormData): Promise<FormState> {
   const id = Number(str(fd, "id"));
   if (id) await db.update(schema.customRules).set(parsed.data).where(eq(schema.customRules.id, id));
   else await db.insert(schema.customRules).values(parsed.data);
-  refreshSite();
+  refreshSite(TAG.policy);
   redirect("/admin/rules?saved=1");
 }
 
@@ -187,7 +166,7 @@ export async function deleteRule(fd: FormData) {
   await requireAdmin();
   const db = await getDb();
   await db.delete(schema.customRules).where(eq(schema.customRules.id, Number(str(fd, "id"))));
-  refreshSite();
+  refreshSite(TAG.policy);
   revalidatePath("/admin/rules");
 }
 
@@ -198,7 +177,7 @@ export async function toggleCustomRule(fd: FormData) {
     .update(schema.customRules)
     .set({ enabled: sql`not ${schema.customRules.enabled}` })
     .where(eq(schema.customRules.id, Number(str(fd, "id"))));
-  refreshSite();
+  refreshSite(TAG.policy);
   revalidatePath("/admin/rules");
 }
 
@@ -214,7 +193,7 @@ export async function toggleBuiltInRule(fd: FormData) {
     .insert(schema.settings)
     .values({ key: "disabledRules", value: [...disabled] })
     .onConflictDoUpdate({ target: schema.settings.key, set: { value: [...disabled] } });
-  refreshSite();
+  refreshSite(TAG.policy);
   revalidatePath("/admin/rules");
 }
 
@@ -238,7 +217,7 @@ export async function addWords(_: FormState, fd: FormData): Promise<FormState> {
     .insert(schema.dictionaryWords)
     .values(words.map((word) => ({ word })))
     .onConflictDoNothing();
-  refreshSite();
+  refreshSite(TAG.dictionary);
   return { ok: `Added ${words.length} word${words.length > 1 ? "s" : ""}.` };
 }
 
@@ -246,7 +225,7 @@ export async function removeWord(fd: FormData) {
   await requireAdmin();
   const db = await getDb();
   await db.delete(schema.dictionaryWords).where(eq(schema.dictionaryWords.word, str(fd, "word")));
-  refreshSite();
+  refreshSite(TAG.dictionary);
   revalidatePath("/admin/dictionary");
 }
 
@@ -275,7 +254,7 @@ export async function saveSettings(_: FormState, fd: FormData): Promise<FormStat
     .insert(schema.settings)
     .values({ key: "site", value: parsed.data })
     .onConflictDoUpdate({ target: schema.settings.key, set: { value: parsed.data } });
-  refreshSite();
+  refreshSite(TAG.site);
   return { ok: "Settings saved." };
 }
 

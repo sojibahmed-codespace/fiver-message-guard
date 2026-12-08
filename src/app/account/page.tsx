@@ -1,10 +1,14 @@
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
-import { Avatar } from "@/components/UserMenu";
+import { Avatar } from "@/components/Avatar";
 import { buttonCls, cardCls } from "@/components/admin/styles";
 import { hasPassword, requireUser } from "@/lib/auth";
 import { getSettings } from "@/lib/data";
+import { getAiUserStatus } from "@/lib/ai/access";
+import { getAiSettings, isAiAvailable, userKeysEnabled } from "@/lib/ai/config";
+import { getMaskedUserKey, getUserKeyUsage } from "@/lib/ai/keys";
 import { logout } from "../auth/actions";
+import AiKeyCard from "./AiKeyCard";
 import PasswordForm from "./PasswordForm";
 
 export const dynamic = "force-dynamic";
@@ -12,8 +16,17 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Your account", robots: { index: false } };
 
 export default async function AccountPage({ searchParams }: { searchParams: Promise<{ denied?: string }> }) {
-  const [user, settings, { denied }] = await Promise.all([requireUser(), getSettings(), searchParams]);
-  const withPassword = await hasPassword(user.id);
+  const [user, settings, aiSettings, { denied }] = await Promise.all([requireUser(), getSettings(), getAiSettings(), searchParams]);
+  const aiAvailable = await isAiAvailable();
+  // The "Your AI key" card: only when AI is on and the site allows own keys (AI_KEYS_SECRET set).
+  const ownKeys = aiAvailable && userKeysEnabled(aiSettings);
+  const [withPassword, aiStatus, savedKey, keyUsage] = await Promise.all([
+    hasPassword(user.id),
+    aiAvailable ? getAiUserStatus(user, aiSettings) : Promise.resolve(null),
+    ownKeys ? getMaskedUserKey(user.id) : Promise.resolve(null),
+    ownKeys ? getUserKeyUsage(user.id) : Promise.resolve(null),
+  ]);
+  const aiLeft = aiStatus?.remaining ?? null;
   return (
     <>
       <SiteHeader siteName={settings.siteName} />
@@ -52,6 +65,27 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
             </form>
           </div>
         </section>
+
+        {ownKeys && keyUsage && <AiKeyCard saved={savedKey} usage={keyUsage} />}
+
+        {aiStatus?.source === "site" && (
+          <section className={`${cardCls} mb-6 flex flex-wrap items-center justify-between gap-3 p-5`}>
+            <div>
+              <h2 className="font-semibold">AI uses left today</h2>
+              <p className="text-xs text-neutral-500">For “Polish with AI” and the reply assistant. Resets at midnight UTC.</p>
+            </div>
+            <p className="text-2xl font-semibold tabular-nums">
+              {aiLeft === null ? (
+                "Unlimited"
+              ) : (
+                <>
+                  {aiLeft}
+                  <span className="text-base font-normal text-neutral-500"> / {aiSettings.perUserDailyLimit}</span>
+                </>
+              )}
+            </p>
+          </section>
+        )}
 
         <section className={`${cardCls} p-5`}>
           <h2 className="mb-1 font-semibold">{withPassword ? "Change your password" : "Set a password"}</h2>

@@ -2,7 +2,8 @@ import SiteHeader from "@/components/SiteHeader";
 import { getPublicData } from "@/lib/data";
 import TemplatesPageClient from "./TemplatesPageClient";
 
-export const dynamic = "force-dynamic";
+/** Static page (ISR): the data is cached and admin edits revalidate it; this is only a safety net. */
+export const revalidate = 3600;
 
 export const metadata = {
   title: "Message templates · Fiverr Message Guard",

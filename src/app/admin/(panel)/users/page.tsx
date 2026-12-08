@@ -1,6 +1,6 @@
 import { asc, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
-import { Avatar } from "@/components/UserMenu";
+import { Avatar } from "@/components/Avatar";
 import { ConfirmForm } from "@/components/admin/ui";
 import { PageHeader, buttonCls, cardCls } from "@/components/admin/styles";
 import { requireAdmin } from "@/lib/auth";

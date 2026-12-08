@@ -8,11 +8,14 @@ import { buttonCls, cardCls, inputCls } from "@/components/admin/styles";
 import { analyzeMessage, type PolicyConfig } from "@/lib/analyzer";
 import { VARIABLES, fillTemplate, variableLabel } from "@/lib/templates";
 import { grammarIssues } from "@/lib/writing";
+import AiDraftBox, { type Draft } from "./AiDraftBox";
 
 interface Props {
   template?: { id: string; title: string; description: string; categoryId: string; body: string; published: boolean };
   categories: { id: string; title: string }[];
   policy: PolicyConfig;
+  /** Shows "✨ Draft with AI" (an API key is set and AI is on). */
+  aiAvailable?: boolean;
 }
 
 const SEV = {
@@ -21,10 +24,33 @@ const SEV = {
   low: "bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-500/10 dark:text-sky-300 dark:ring-sky-500/30",
 };
 
-export default function TemplateEditor({ template, categories, policy }: Props) {
+const STARTER_BODY = "Hi there,\n\n\n\nBest regards,\n{{your_name}}";
+
+export default function TemplateEditor({ template, categories, policy, aiAvailable = false }: Props) {
   const [state, action] = useActionState(saveTemplate, undefined);
-  const [body, setBody] = useState(template?.body ?? "Hi there,\n\n\n\nBest regards,\n{{your_name}}");
+  const [title, setTitle] = useState(template?.title ?? "");
+  const [description, setDescription] = useState(template?.description ?? "");
+  const [categoryId, setCategoryId] = useState(template?.categoryId ?? categories[0]?.id ?? "");
+  const [body, setBody] = useState(template?.body ?? STARTER_BODY);
+  const [drafting, setDrafting] = useState(false);
+  const [draftNote, setDraftNote] = useState<{ text: string; warn: boolean } | null>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
+
+  /** Fills the fields with an AI draft. Asks first when it would replace the admin's own text. */
+  function applyDraft(d: Draft): boolean {
+    const own = body.trim() && body !== STARTER_BODY && body !== template?.body;
+    if (own && !window.confirm("Replace the title, description and message with the AI draft?")) return false;
+    if (d.title) setTitle(d.title.slice(0, 120));
+    if (d.description) setDescription(d.description.slice(0, 200));
+    setBody(d.body);
+    setDrafting(false);
+    setDraftNote(
+      d.issuesLeft
+        ? { text: "AI draft filled in, but it still has policy issues (see the check). Fix them before saving.", warn: true }
+        : { text: `AI draft filled in. Read it and change what you like, then save.${d.notes ? ` Note: ${d.notes}` : ""}`, warn: false },
+    );
+    return true;
+  }
 
   const examples = useMemo(() => Object.fromEntries(Object.entries(VARIABLES).map(([k, v]) => [k, v.example])), []);
   const preview = fillTemplate(body, examples);
@@ -50,12 +76,47 @@ export default function TemplateEditor({ template, categories, policy }: Props) 
       <input type="hidden" name="id" value={template?.id ?? ""} />
 
       <div className={`${cardCls} flex flex-col gap-5 p-5`}>
+        {aiAvailable &&
+          (drafting ? (
+            <AiDraftBox
+              categories={categories}
+              categoryId={categoryId}
+              onCategoryChange={setCategoryId}
+              onDraft={applyDraft}
+              onClose={() => setDrafting(false)}
+            />
+          ) : (
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              {draftNote && (
+                <p
+                  role="status"
+                  className={`min-w-0 flex-1 basis-64 rounded-lg px-3 py-2 text-sm ${
+                    draftNote.warn
+                      ? "bg-amber-50 text-amber-800 dark:bg-amber-500/10 dark:text-amber-200"
+                      : "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
+                  }`}
+                >
+                  {draftNote.text}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setDrafting(true);
+                  setDraftNote(null);
+                }}
+                className={buttonCls("secondary")}
+              >
+                ✨ Draft with AI
+              </button>
+            </div>
+          ))}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Title">
-            <input name="title" defaultValue={template?.title} required maxLength={120} className={inputCls} placeholder="e.g. Delivery message" />
+            <input name="title" value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={120} className={inputCls} placeholder="e.g. Delivery message" />
           </Field>
           <Field label="Category">
-            <select name="categoryId" defaultValue={template?.categoryId ?? categories[0]?.id} className={inputCls}>
+            <select name="categoryId" value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className={inputCls}>
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.title}
@@ -65,7 +126,7 @@ export default function TemplateEditor({ template, categories, policy }: Props) 
           </Field>
         </div>
         <Field label="Short description" hint="Shown under the title in the template list.">
-          <input name="description" defaultValue={template?.description} maxLength={200} className={inputCls} placeholder="e.g. Clear delivery note with what's included." />
+          <input name="description" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={200} className={inputCls} placeholder="e.g. Clear delivery note with what's included." />
         </Field>
 
         <div>
