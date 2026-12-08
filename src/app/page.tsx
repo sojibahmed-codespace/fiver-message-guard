@@ -15,8 +15,8 @@ export default async function Home() {
       <div className="bg-[radial-gradient(80%_120%_at_80%_0%,#0f766e_0%,#064e3b_60%)] pb-24 sm:pb-32">
         <SiteHeader siteName={settings.siteName} brand />
         <section className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 sm:pt-10">
-          <h1 className="text-[28px] font-bold leading-tight tracking-tight text-white sm:text-[40px]">{settings.heroTitle}</h1>
-          <p className="mt-2 max-w-2xl text-[15px] leading-6 text-emerald-100/85 sm:text-base">{settings.heroSubtitle}</p>
+          <h1 className="animate-fade-up text-[28px] font-bold leading-tight tracking-tight text-white sm:text-[40px]">{settings.heroTitle}</h1>
+          <p className="mt-2 max-w-2xl animate-fade-up text-[15px] leading-6 text-emerald-100/85 sm:text-base" style={{ animationDelay: "80ms" }}>{settings.heroSubtitle}</p>
         </section>
       </div>
       <main className="mx-auto -mt-16 max-w-7xl px-4 pb-16 sm:-mt-24 sm:px-6">

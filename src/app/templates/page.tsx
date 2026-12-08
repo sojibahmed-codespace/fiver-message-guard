@@ -11,19 +11,21 @@ export const metadata = {
 };
 
 export default async function TemplatesPage() {
-  const { settings, templates, categories } = await getPublicData();
+  const { settings, templates, categories, policy } = await getPublicData();
   return (
-    <>
-      <SiteHeader siteName={settings.siteName} />
-      <main className="mx-auto max-w-7xl px-4 pb-16 pt-8 sm:px-6 sm:pt-10">
-        <div className="mb-6">
-          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Message templates</h1>
-          <p className="mt-2 max-w-2xl text-[15px] text-neutral-600 dark:text-neutral-400">{settings.templatesIntro}</p>
-        </div>
-        <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
-          <TemplatesPageClient templates={templates} categories={categories} />
-        </div>
+    <div className="min-h-screen">
+      {/* Green band behind the header and title; the search box and cards overlap its bottom edge. */}
+      <div className="bg-[radial-gradient(80%_120%_at_80%_0%,#0f766e_0%,#064e3b_60%)] pb-38 sm:pb-36">
+        <SiteHeader siteName={settings.siteName} brand />
+        <section className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 sm:pt-10">
+          <h1 className="animate-fade-up text-[28px] font-bold leading-tight tracking-tight text-white sm:text-[40px]">Message templates</h1>
+          <p className="mt-2 max-w-2xl animate-fade-up text-[15px] leading-6 text-emerald-100/85 sm:text-base" style={{ animationDelay: "80ms" }}>{settings.templatesIntro}</p>
+ 
+        </section>
+      </div>
+      <main className="mx-auto max-w-7xl px-4 pb-16 sm:px-6">
+        <TemplatesPageClient templates={templates} categories={categories} policyConfig={policy} />
       </main>
-    </>
+    </div>
   );
 }

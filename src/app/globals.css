@@ -24,3 +24,60 @@ body {
   color: var(--foreground);
   font-family: var(--font-geist-sans), system-ui, sans-serif;
 }
+
+/* ------------------------------------------------------------------ */
+/* Motion. Small, fast and springy; turned off for "reduce motion".    */
+/* ------------------------------------------------------------------ */
+@theme {
+  --ease-spring: cubic-bezier(0.22, 1.2, 0.36, 1);
+  --ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --animate-fade-in: fade-in 0.25s var(--ease-out-soft) both;
+  --animate-fade-out: fade-out 0.2s ease-in both;
+  --animate-fade-up: fade-up 0.5s var(--ease-out-soft) both;
+  --animate-drawer-in: drawer-in 0.45s var(--ease-out-soft) both;
+  --animate-drawer-out: drawer-out 0.22s ease-in both;
+  --animate-sheet-in: sheet-in 0.45s var(--ease-out-soft) both;
+  --animate-sheet-out: sheet-out 0.2s ease-in both;
+  --animate-pop-in: pop-in 0.35s var(--ease-spring) both;
+  --animate-pop-out: pop-out 0.18s ease-in both;
+  --animate-star: star 0.45s var(--ease-spring);
+  --animate-toast: toast 0.4s var(--ease-spring) both;
+  --animate-shake: shake 0.4s ease-in-out;
+
+  @keyframes fade-in { from { opacity: 0 } }
+  @keyframes fade-out { to { opacity: 0 } }
+  @keyframes fade-up { from { opacity: 0; transform: translateY(12px) } }
+  @keyframes drawer-in { from { transform: translateX(100%) } }
+  @keyframes drawer-out { to { transform: translateX(100%) } }
+  @keyframes sheet-in { from { transform: translateY(100%) } }
+  @keyframes sheet-out { to { transform: translateY(100%) } }
+  @keyframes pop-in { from { opacity: 0; transform: scale(0.94) translateY(8px) } }
+  @keyframes pop-out { to { opacity: 0; transform: scale(0.96) translateY(6px) } }
+  @keyframes star {
+    0% { transform: scale(1) rotate(0) }
+    40% { transform: scale(1.45) rotate(-12deg) }
+    100% { transform: scale(1) rotate(0) }
+  }
+  @keyframes toast { from { opacity: 0; transform: translateY(16px) scale(0.95) } }
+  @keyframes shake {
+    20%, 60% { transform: translateX(-4px) }
+    40%, 80% { transform: translateX(4px) }
+  }
+}
+
+/* Children of .stagger fade up one after another (set --i on each child). */
+@layer components {
+  .stagger > * {
+    animation: fade-up 0.45s var(--ease-out-soft) both;
+    animation-delay: calc(min(var(--i, 0), 12) * 35ms);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

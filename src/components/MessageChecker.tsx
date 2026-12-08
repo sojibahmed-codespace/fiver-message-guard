@@ -460,7 +460,7 @@ export default function MessageChecker({
 
   /** The main green button: Polish with AI, or what the user needs to do first. */
   const btn =
-    "inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-emerald-700/20 transition hover:bg-emerald-700";
+    "inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-emerald-700/20 transition hover:bg-emerald-700 active:scale-[0.97]";
   let primary: React.ReactNode = null;
   if (aiAvailable && !conversation) {
     if (!signedIn) {
@@ -496,7 +496,7 @@ export default function MessageChecker({
   return (
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-6">
       {/* ------------------------------ Editor ------------------------------ */}
-      <section className="flex min-w-0 flex-col gap-4">
+      <section className="flex min-w-0 animate-fade-up flex-col gap-4" style={{ animationDelay: "100ms" }}>
         <div className="rounded-[20px] bg-white shadow-[0_10px_40px_-12px_rgba(0,0,0,0.18)] ring-1 ring-black/[0.04] dark:bg-neutral-900 dark:ring-white/10">
           <div className="flex flex-wrap items-end justify-between gap-2 border-b border-neutral-100 px-4 pt-3 sm:px-6 sm:pt-4 dark:border-neutral-800">
             <div className="flex gap-5 text-sm" role="tablist">
@@ -629,7 +629,7 @@ export default function MessageChecker({
             </button>
           </div>
           {settingsOpen && (
-            <div className="mt-3 flex flex-col gap-5 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
+            <div className="mt-3 flex animate-fade-in flex-col gap-5 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
               <label className="flex items-center justify-between gap-4">
                 <span>
                   <span className="block text-sm font-medium text-neutral-900 dark:text-white">Spelling &amp; grammar</span>
@@ -718,11 +718,11 @@ export default function MessageChecker({
       </section>
 
       {/* ------------------------------ Result ------------------------------ */}
-      <aside className="flex min-w-0 flex-col p-5 sm:p-6 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] rounded-[20px] bg-white shadow-[0_10px_40px_-12px_rgba(0,0,0,0.18)] ring-1 ring-black/[0.04] dark:bg-neutral-900 dark:ring-white/10">
+      <aside style={{ animationDelay: "180ms" }} className="flex min-w-0 animate-fade-up flex-col p-5 sm:p-6 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] rounded-[20px] bg-white shadow-[0_10px_40px_-12px_rgba(0,0,0,0.18)] ring-1 ring-black/[0.04] dark:bg-neutral-900 dark:ring-white/10">
         <div className="flex items-center gap-4">
           <ScoreRing score={score} color={v.color} empty={verdict === "empty"} />
           <div className="min-w-0">
-            <p className="text-lg font-bold tracking-tight text-neutral-900 dark:text-white">
+            <p key={verdict} className="animate-fade-in text-lg font-bold tracking-tight text-neutral-900 dark:text-white">
               {verdict === "empty" ? "Ready when you are" : v.label}
             </p>
             <p className="mt-0.5 text-[13px] leading-5 text-neutral-500">
@@ -776,7 +776,7 @@ export default function MessageChecker({
         )}
 
         {visible.length > 0 && (
-          <ol ref={listRef} className="mt-4 min-h-0 flex-1 overflow-y-auto border-t border-neutral-100 dark:border-neutral-800">
+          <ol ref={listRef} className="stagger mt-4 min-h-0 flex-1 overflow-y-auto border-t border-neutral-100 dark:border-neutral-800">
             {visible.map(({ it, i }) => (
               <IssueItem
                 key={it.key}
@@ -803,10 +803,12 @@ export default function MessageChecker({
             )}
             <button
               onClick={copyMessage}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-900 px-4 py-3 text-sm font-semibold text-white transition hover:bg-emerald-800"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-900 px-4 py-3 text-sm font-semibold text-white transition hover:bg-emerald-800 active:scale-[0.98]"
             >
-              {copied && <CheckIcon />}
-              {copied ? "Copied" : "Copy message"}
+              <span key={String(copied)} className="inline-flex animate-fade-in items-center gap-2">
+                {copied && <CheckIcon />}
+                {copied ? "Copied" : "Copy message"}
+              </span>
             </button>
           </div>
         )}
@@ -814,7 +816,7 @@ export default function MessageChecker({
 
       {showTemplates && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-neutral-950/40 backdrop-blur-sm sm:items-center sm:p-6"
+          className="fixed inset-0 z-50 flex animate-fade-in items-end justify-center bg-neutral-950/40 backdrop-blur-sm sm:items-center sm:p-6"
           onClick={() => setShowTemplates(false)}
         >
           <div
@@ -822,7 +824,7 @@ export default function MessageChecker({
             aria-modal="true"
             aria-label="Message templates"
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl dark:bg-neutral-900"
+            className="flex max-h-[92vh] w-full max-w-6xl animate-sheet-in flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:animate-pop-in sm:rounded-2xl dark:bg-neutral-900"
           >
             <div className="flex items-center justify-between border-b border-neutral-100 px-5 py-3.5 dark:border-neutral-800">
               <div>
@@ -900,7 +902,7 @@ function IssueItem({
   };
 
   return (
-    <li data-idx={idx} className="border-b border-neutral-100 dark:border-neutral-800">
+    <li data-idx={idx} style={{ "--i": idx } as React.CSSProperties} className="border-b border-neutral-100 dark:border-neutral-800">
       <div
         role="button"
         tabIndex={0}
@@ -924,14 +926,14 @@ function IssueItem({
         </p>
 
         {active && f && (
-          <p className="ml-4 mt-2.5 rounded-lg bg-emerald-50 px-3 py-2.5 text-[13px] leading-5 text-emerald-900 dark:bg-emerald-500/10 dark:text-emerald-200">
+          <p className="ml-4 mt-2.5 animate-fade-in rounded-lg bg-emerald-50 px-3 py-2.5 text-[13px] leading-5 text-emerald-900 dark:bg-emerald-500/10 dark:text-emerald-200">
             <span className="font-semibold">Try: </span>
             {f.suggestion}
           </p>
         )}
 
         {active && w && (
-          <div className="ml-4 mt-2.5 flex flex-wrap items-center gap-1.5">
+          <div className="ml-4 mt-2.5 flex animate-fade-in flex-wrap items-center gap-1.5">
             {w.replacements.map((r) => (
               <button
                 key={r}
