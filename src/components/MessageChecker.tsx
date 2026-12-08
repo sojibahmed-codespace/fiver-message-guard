@@ -10,12 +10,12 @@ import { grammarIssues, useSpelling, type WritingIssue } from "@/lib/writing";
 import { AI_KEY_ANCHOR, AI_MAX_MESSAGE } from "@/lib/ai/constants";
 import { handOff, takeHandoff } from "@/lib/handoff";
 import { TONE, type Tone } from "@/components/checker-styles";
-import { CopyIcon, CheckIcon, TrashIcon, ChevronIcon, SettingsIcon, BulbIcon, ShieldIcon, WandIcon, TemplateIcon, CloseIcon, CheckCircleIcon, SpinnerIcon } from "@/components/checker-icons";
+import { CheckIcon, CloseIcon, SparkleIcon, SpinnerIcon } from "@/components/checker-icons";
 import type { AiPolish } from "@/components/AiPolishPanel";
 import { useMe } from "@/hooks/useMe";
 import { AddKeyLink, AiKeyBadge, rateAiAnswer, statusAfterAnswer, useAiStatus } from "@/components/AiShared";
 import { replaceTextareaValue, useVersionHistory, type Version, type VersionSource } from "@/hooks/useVersionHistory";
-import { RestoreIcon, UndoToast, VersionsButton, useUndoShortcut } from "@/components/VersionHistory";
+import { UndoToast, VersionsButton, useUndoShortcut } from "@/components/VersionHistory";
 
 /* Loaded only when first needed, so they aren't part of the page's first download. */
 const loadTemplateBrowser = () => import("@/components/TemplateBrowser");
@@ -33,11 +33,14 @@ const VersionsPanel = dynamic(() => import("@/components/VersionsPanel").then((m
 
 
 const VERDICT = {
-  empty: { title: "Waiting for a message", sub: "Type or paste a message to check it.", color: "#a3a3a3" },
-  safe: { title: "Looks clean", sub: "No policy issues found. Safe to send.", color: "#10b981" },
-  caution: { title: "Review before sending", sub: "Some words may trigger Fiverr's filter.", color: "#f59e0b" },
-  risky: { title: "Likely policy violation", sub: "Fix the highlighted words before sending.", color: "#ef4444" },
+  empty: { label: "", text: "", color: "#e5e5e5" },
+  safe: { label: "Safe to send", text: "text-emerald-600 dark:text-emerald-400", color: "#10b981" },
+  caution: { label: "Medium risk", text: "text-amber-600 dark:text-amber-400", color: "#f59e0b" },
+  risky: { label: "High risk", text: "text-red-600 dark:text-red-400", color: "#ef4444" },
 } as const;
+
+/** Words in the result legend ("1 high", "2 spelling"). */
+const TONE_WORD: Record<Tone, string> = { high: "high", medium: "medium", low: "low", writing: "spelling & grammar" };
 
 const WEIGHT: Record<Severity, number> = { high: 40, medium: 15, low: 3 };
 const WORDS_KEY = "fmg-custom-words";
@@ -48,7 +51,7 @@ const DRAFT_KEY = "fmg-draft";
 const VERSIONS_KEY = "fmg-versions";
 
 /* Both editor layers must share exactly these text metrics. */
-const EDITOR_TEXT = "px-4 py-4 text-[15px] leading-7 font-sans whitespace-pre-wrap break-words";
+const EDITOR_TEXT = "px-4 py-5 sm:px-6 text-[17px] leading-8 font-sans whitespace-pre-wrap break-words";
 
 /** One row in the issue list: either a policy finding or a writing (spelling/grammar) issue. */
 type Item = {
@@ -107,6 +110,7 @@ export default function MessageChecker({
   const [aiErrorLink, setAiErrorLink] = useState<"add" | "check" | null>(null);
   const [draftReady, setDraftReady] = useState(false);
   const [showVersions, setShowVersions] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   /** The last replacement, for "Undo". */
   const [undo, setUndo] = useState<{ id: number; message: string; previous: string; applied: string } | null>(null);
   const { versions, save: saveVersion, reset: resetVersions } = useVersionHistory(VERSIONS_KEY);
@@ -155,7 +159,7 @@ export default function MessageChecker({
     const ta = taRef.current;
     if (!ta) return;
     ta.style.height = "auto";
-    ta.style.height = `${Math.max(ta.scrollHeight, 280)}px`;
+    ta.style.height = `${Math.max(ta.scrollHeight, 300)}px`;
     if (pendingSelection.current) {
       const [s, e] = pendingSelection.current;
       pendingSelection.current = null;
@@ -349,8 +353,6 @@ export default function MessageChecker({
   }
 
   /* ---------- AI ---------- */
-  // Polish works on any message, with or without policy issues.
-  const showAi = aiAvailable && !conversation && text.trim().length > 0;
 
   async function requestAiPolish(message: string) {
     if (aiLoading) return;
@@ -444,23 +446,62 @@ export default function MessageChecker({
   const filterTones = (["high", "medium", "low", "writing"] as Tone[]).filter((t) => counts[t] > 0);
   const effectiveFilter: Filter = filter !== "all" && counts[filter] === 0 ? "all" : filter;
 
-  const verdictSub =
-    verdict === "empty"
-      ? VERDICT.empty.sub
-      : counts.writing > 0
-        ? `${verdict === "safe" ? "No policy issues." : VERDICT[verdict].sub} ${counts.writing} spelling & grammar suggestion${counts.writing > 1 ? "s" : ""}.`
-        : VERDICT[verdict].sub;
+  const tooLong = text.trim().length > AI_MAX_MESSAGE;
+  const total = items.length;
+  const v = VERDICT[verdict];
+
+  async function copyMessage() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {}
+  }
+
+  /** The main green button: Polish with AI, or what the user needs to do first. */
+  const btn =
+    "inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-emerald-700/20 transition hover:bg-emerald-700";
+  let primary: React.ReactNode = null;
+  if (aiAvailable && !conversation) {
+    if (!signedIn) {
+      primary = (
+        <Link href="/login?next=/" onClick={() => handOff(text)} className={btn}>
+          <SparkleIcon />
+          Sign in to use AI
+        </Link>
+      );
+    } else if (aiStatus && !aiStatus.available) {
+      primary = aiStatus.canAddKey ? (
+        <Link href={AI_KEY_ANCHOR} className={btn}>
+          <SparkleIcon />
+          Add your key to use AI
+        </Link>
+      ) : null;
+    } else {
+      primary = (
+        <button
+          onClick={() => requestAiPolish(text)}
+          disabled={aiLoading || !text.trim()}
+          aria-busy={aiLoading}
+          title="Rewrites your message in clear English that follows Fiverr's rules. Sends your message to an AI service."
+          className={`${btn} disabled:cursor-not-allowed disabled:bg-emerald-600/40 aria-busy:cursor-wait`}
+        >
+          {aiLoading ? <SpinnerIcon /> : <SparkleIcon />}
+          {aiLoading ? "Polishing…" : "Polish with AI"}
+        </button>
+      );
+    }
+  }
 
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_440px] lg:grid-rows-[auto_1fr] lg:gap-x-6">
+    <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-6">
       {/* ------------------------------ Editor ------------------------------ */}
-      <section className="flex flex-col gap-4 lg:col-start-1 lg:row-start-1">
-        <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
-          {/* Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 px-4 py-2.5 dark:border-neutral-800">
-            <div className="inline-flex rounded-lg bg-neutral-100 p-0.5 text-[13px] dark:bg-neutral-800" role="tablist">
+      <section className="flex min-w-0 flex-col gap-4">
+        <div className="rounded-[20px] bg-white shadow-[0_10px_40px_-12px_rgba(0,0,0,0.18)] ring-1 ring-black/[0.04] dark:bg-neutral-900 dark:ring-white/10">
+          <div className="flex flex-wrap items-end justify-between gap-2 border-b border-neutral-100 px-4 pt-3 sm:px-6 sm:pt-4 dark:border-neutral-800">
+            <div className="flex gap-5 text-sm" role="tablist">
               {[
-                { v: false, l: "Single message" },
+                { v: false, l: "Message" },
                 { v: true, l: "Conversation" },
               ].map((o) => (
                 <button
@@ -468,53 +509,37 @@ export default function MessageChecker({
                   role="tab"
                   aria-selected={conversation === o.v}
                   onClick={() => setConversation(o.v)}
-                  className={`rounded-md px-3 py-1 font-medium transition ${
+                  className={`-mb-px border-b-2 pb-3 transition ${
                     conversation === o.v
-                      ? "bg-white text-neutral-900 shadow-sm dark:bg-neutral-700 dark:text-white"
-                      : "text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200"
+                      ? "border-emerald-600 font-semibold text-emerald-800 dark:text-emerald-400"
+                      : "border-transparent text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200"
                   }`}
                 >
                   {o.l}
                 </button>
               ))}
             </div>
-            <div className="flex items-center gap-1">
-              <button
+            <div className="-mr-1.5 flex items-center pb-2">
+              <TextButton
                 onClick={() => setShowTemplates(true)}
                 onPointerEnter={() => void loadTemplateBrowser()}
                 onFocus={() => void loadTemplateBrowser()}
-                className="mr-1 flex items-center gap-1.5 rounded-md bg-emerald-50 px-2.5 py-1.5 text-[13px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/30 dark:hover:bg-emerald-500/20"
               >
-                <TemplateIcon />
-                Templates
-              </button>
+                Template
+              </TextButton>
               {versions.length > 1 && <VersionsButton count={versions.length} onClick={() => setShowVersions(true)} />}
               {original && text !== original.text && (
-                <ToolbarButton
-                  aria-label="Back to original"
+                <TextButton
                   title="Put your original message back (you can undo this)"
                   onClick={() => replaceText(original.text, { undo: "Original restored" })}
                 >
-                  <RestoreIcon />
-                  <span className="hidden sm:inline">Back to original</span>
-                </ToolbarButton>
+                  Original
+                </TextButton>
               )}
-              <ToolbarButton
-                aria-label="Copy message"
-                disabled={!text}
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(text);
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 1500);
-                  } catch {}
-                }}
-              >
-                {copied ? <CheckIcon /> : <CopyIcon />}
-                <span className="hidden sm:inline">{copied ? "Copied" : "Copy"}</span>
-              </ToolbarButton>
-              <ToolbarButton
-                aria-label="Clear message"
+              <TextButton disabled={!text} onClick={copyMessage}>
+                {copied ? "Copied" : "Copy"}
+              </TextButton>
+              <TextButton
                 disabled={!text}
                 onClick={() => {
                   // A new message starts a new history.
@@ -526,15 +551,12 @@ export default function MessageChecker({
                   taRef.current?.focus();
                 }}
               >
-                <TrashIcon />
-                <span className="hidden sm:inline">Clear</span>
-              </ToolbarButton>
+                Clear
+              </TextButton>
             </div>
           </div>
 
-          {/* Highlight layer + transparent textarea on top.
-              spellCheck is on so the browser's own spell checker and the
-              Grammarly extension both work on this textarea. */}
+          {/* Highlight layer + transparent textarea on top. spellCheck stays on for the browser and Grammarly. */}
           <div className="relative">
             <div aria-hidden className={`${EDITOR_TEXT} pointer-events-none absolute inset-0 text-transparent`}>
               <Highlights text={deferredText} items={items} active={active} />
@@ -558,25 +580,102 @@ export default function MessageChecker({
               placeholder={
                 conversation
                   ? "Paste a conversation here. Separate messages with a blank line."
-                  : "Type or paste your Fiverr message here…"
+                  : "Type or paste your Fiverr message…"
               }
-              className={`${EDITOR_TEXT} relative block w-full resize-none overflow-hidden bg-transparent text-neutral-900 caret-emerald-600 outline-none placeholder:text-neutral-400 dark:text-neutral-100`}
+              className={`${EDITOR_TEXT} relative block w-full resize-none overflow-hidden bg-transparent text-neutral-800 caret-emerald-600 outline-none placeholder:text-neutral-400 dark:text-neutral-100`}
             />
           </div>
 
-          <div className="flex items-center justify-between gap-3 border-t border-neutral-200 px-4 py-2 text-xs text-neutral-500 dark:border-neutral-800">
-            <span>
-              {text.length.toLocaleString()} characters · {text.trim() ? text.trim().split(/\s+/).length : 0} words
+          <div className="flex items-center justify-between gap-3 border-t border-neutral-100 px-4 py-3 sm:px-6 sm:py-3.5 dark:border-neutral-800">
+            <span className={`pl-1 text-xs tabular-nums ${tooLong ? "text-red-600" : "text-neutral-400"}`}>
+              {text.length.toLocaleString("en-US")} / {AI_MAX_MESSAGE.toLocaleString("en-US")}
+              {primary && signedIn && <span className="hidden text-neutral-400 sm:inline"> · Polish sends your message to an AI service</span>}
             </span>
-            <span className="hidden items-center gap-3 sm:flex">
-              {(["high", "medium", "low", "writing"] as Tone[]).map((s) => (
-                <span key={s} className="flex items-center gap-1.5">
-                  <span className={`h-1.5 w-3 rounded-full ${TONE[s].dot}`} />
-                  {s === "writing" ? "Spelling & grammar" : `${TONE[s].label} risk`}
-                </span>
-              ))}
-            </span>
+            {primary && (
+              <div className="flex items-center gap-2">
+                {signedIn && <AiKeyBadge status={aiStatus} />}
+                {primary}
+              </div>
+            )}
           </div>
+        </div>
+
+        {aiAvailable && !conversation && signedIn && !aiPolish && aiError && (
+          <p role="alert" className="-mt-1 text-xs leading-5 text-red-600 dark:text-red-400">
+            {aiError}
+            {aiErrorLink && (
+              <>
+                {" "}
+                <AddKeyLink>{aiErrorLink === "add" ? "Add your key" : "Open your account"}</AddKeyLink>
+              </>
+            )}
+          </p>
+        )}
+
+        {/* Checks summary + settings */}
+        <div className="text-[13px]">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-neutral-500">
+              <span className="font-medium text-neutral-900 dark:text-white">Checks:</span> Policy · Contact
+              {checkWriting ? " · Spelling" : ""}
+            </p>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen((o) => !o)}
+              aria-expanded={settingsOpen}
+              className="font-medium text-emerald-700 hover:underline dark:text-emerald-400"
+            >
+              {settingsOpen ? "Done" : "Settings"}
+            </button>
+          </div>
+          {settingsOpen && (
+            <div className="mt-3 flex flex-col gap-5 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
+              <label className="flex items-center justify-between gap-4">
+                <span>
+                  <span className="block text-sm font-medium text-neutral-900 dark:text-white">Spelling &amp; grammar</span>
+                  <span className="text-neutral-500">Policy and contact checks are always on.</span>
+                </span>
+                <Switch on={checkWriting} onChange={setCheckWriting} />
+              </label>
+              <div>
+                <label htmlFor="custom" className="block text-sm font-medium text-neutral-900 dark:text-white">
+                  Your blocked words
+                </label>
+                <p className="mb-2 text-neutral-500">Comma separated. Saved in this browser only.</p>
+                <input
+                  id="custom"
+                  value={customInput}
+                  onChange={(e) => setCustomInput(e.target.value)}
+                  placeholder="e.g. urgent, guarantee, cheap"
+                  className="w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm outline-none focus:border-neutral-400 dark:border-neutral-700 dark:bg-neutral-950"
+                />
+              </div>
+              <div>
+                <p className="text-sm font-medium text-neutral-900 dark:text-white">Your dictionary</p>
+                <p className="text-neutral-500">
+                  {dictionary.length
+                    ? "These words are never marked as misspelled."
+                    : "Use \"Add to dictionary\" on a spelling issue to stop it being flagged."}
+                </p>
+                {dictionary.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {dictionary.map((w) => (
+                      <span key={w} className="flex items-center gap-1 rounded-md bg-neutral-100 py-0.5 pl-2 pr-1 text-xs dark:bg-neutral-800">
+                        {w}
+                        <button
+                          aria-label={`Remove ${w}`}
+                          onClick={() => setDictionary((d) => d.filter((x) => x !== w))}
+                          className="grid h-4 w-4 place-items-center rounded text-neutral-400 hover:text-neutral-800 dark:hover:text-white"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {aiPolish && (
@@ -595,30 +694,21 @@ export default function MessageChecker({
           />
         )}
 
-        {/* Conversation breakdown */}
         {conversation && messages.length > 0 && (
-          <div className="rounded-2xl border border-neutral-200 bg-white p-2 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
-            <p className="px-2 pb-1 pt-1 text-xs font-medium uppercase tracking-wide text-neutral-500">
+          <div>
+            <p className="mb-1 text-xs font-medium uppercase tracking-wider text-neutral-400">
               {messages.filter((m) => m.count).length} of {messages.length} messages need attention
             </p>
-            <ul>
+            <ul className="divide-y divide-neutral-100 dark:divide-neutral-800">
               {messages.map((m, i) => (
                 <li key={i}>
                   <button
                     onClick={() => selectRange(m.start, m.end)}
-                    className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-sm hover:bg-neutral-50 dark:hover:bg-neutral-800/60"
+                    className="flex w-full items-center gap-3 py-2.5 text-left text-sm hover:text-neutral-950 dark:hover:text-white"
                   >
-                    <span className="w-6 shrink-0 text-xs tabular-nums text-neutral-400">#{i + 1}</span>
-                    <span className="min-w-0 flex-1 truncate text-neutral-700 dark:text-neutral-300">{m.preview}</span>
-                    {m.worst ? (
-                      <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${TONE[m.worst].pill}`}>
-                        {m.count} issue{m.count > 1 ? "s" : ""}
-                      </span>
-                    ) : (
-                      <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/30">
-                        Clean
-                      </span>
-                    )}
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${m.worst ? TONE[m.worst].dot : "bg-emerald-500"}`} />
+                    <span className="min-w-0 flex-1 truncate text-neutral-600 dark:text-neutral-300">{m.preview}</span>
+                    <span className="shrink-0 text-xs text-neutral-400">{m.count ? `${m.count} issue${m.count > 1 ? "s" : ""}` : "Clean"}</span>
                   </button>
                 </li>
               ))}
@@ -627,211 +717,104 @@ export default function MessageChecker({
         )}
       </section>
 
-      {/* ------------------------------ Settings ---------------------------- */}
-      <section className="order-last lg:order-none lg:col-start-1 lg:row-start-2">
-        <details className="group rounded-2xl border border-neutral-200 bg-white shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
-          <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-medium">
-            <span className="flex items-center gap-2">
-              <SettingsIcon />
-              Detection settings
-            </span>
-            <span className="text-neutral-400 transition group-open:rotate-180">
-              <ChevronIcon />
-            </span>
-          </summary>
-          <div className="flex flex-col gap-5 border-t border-neutral-200 px-4 py-4 dark:border-neutral-800">
-            <label className="flex items-start justify-between gap-4">
-              <span>
-                <span className="block text-sm font-medium">Spelling &amp; grammar check</span>
-                <span className="block text-xs text-neutral-500">
-                  Underlines misspelled words and common grammar mistakes in purple, with one-click fixes. Works alongside
-                  the Grammarly browser extension and your browser&apos;s spell checker.
-                </span>
-              </span>
-              <Switch checked={checkWriting} onChange={setCheckWriting} />
-            </label>
-            <div>
-              <label htmlFor="custom" className="block text-sm font-medium">
-                Your blocked words
-              </label>
-              <p className="mb-2 text-xs text-neutral-500">Comma separated. Saved in this browser only.</p>
-              <input
-                id="custom"
-                value={customInput}
-                onChange={(e) => setCustomInput(e.target.value)}
-                placeholder="e.g. urgent, guarantee, cheap"
-                className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 dark:border-neutral-700 dark:bg-neutral-950"
-              />
-            </div>
-            {dictionary.length > 0 && (
-              <div>
-                <p className="text-sm font-medium">Your dictionary</p>
-                <p className="mb-2 text-xs text-neutral-500">Words you added are never marked as misspelled.</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {dictionary.map((w) => (
-                    <span
-                      key={w}
-                      className="flex items-center gap-1 rounded-full bg-neutral-100 py-0.5 pl-2.5 pr-1 text-xs dark:bg-neutral-800"
-                    >
-                      {w}
-                      <button
-                        aria-label={`Remove ${w}`}
-                        onClick={() => setDictionary((d) => d.filter((x) => x !== w))}
-                        className="grid h-4 w-4 place-items-center rounded-full text-neutral-400 hover:bg-neutral-200 hover:text-neutral-700 dark:hover:bg-neutral-700"
-                      >
-                        ×
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </details>
-      </section>
-
-      {/* ------------------------------ Results ----------------------------- */}
-      <aside className="flex flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm lg:sticky lg:top-6 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:max-h-[calc(100vh-3rem)] dark:border-neutral-800 dark:bg-neutral-900">
-        <div className="flex items-center gap-4 border-b border-neutral-200 p-5 dark:border-neutral-800">
-          <ScoreRing score={score} color={VERDICT[verdict].color} />
+      {/* ------------------------------ Result ------------------------------ */}
+      <aside className="flex min-w-0 flex-col p-5 sm:p-6 lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] rounded-[20px] bg-white shadow-[0_10px_40px_-12px_rgba(0,0,0,0.18)] ring-1 ring-black/[0.04] dark:bg-neutral-900 dark:ring-white/10">
+        <div className="flex items-center gap-4">
+          <ScoreRing score={score} color={v.color} empty={verdict === "empty"} />
           <div className="min-w-0">
-            <p className="font-semibold">{VERDICT[verdict].title}</p>
-            <p className="text-sm text-neutral-500">{verdictSub}</p>
-            {(counts.writing > 0 || showAi) && (
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                {counts.writing > 0 && (
-                  <button
-                    onClick={fixAllWriting}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-violet-600 px-3 py-1 text-xs font-medium text-white shadow-sm hover:bg-violet-700"
-                  >
-                    <WandIcon />
-                    Fix all spelling &amp; grammar
-                  </button>
-                )}
-                {showAi &&
-                  (signedIn && aiStatus && !aiStatus.available ? (
-                    // AI isn't available with the site key for this user: they need their own key.
-                    aiStatus.canAddKey && (
-                      <Link
-                        href={AI_KEY_ANCHOR}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/30 dark:hover:bg-emerald-500/20"
-                      >
-                        <span aria-hidden>✨</span>
-                        Add your own key to use AI
-                      </Link>
-                    )
-                  ) : signedIn ? (
-                    <button
-                      onClick={() => requestAiPolish(text)}
-                      disabled={aiLoading}
-                      aria-busy={aiLoading}
-                      title="Rewrites your message in clear, natural English that follows Fiverr's rules. Sends your message to an AI service."
-                      className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1 text-xs font-medium text-white shadow-sm hover:bg-emerald-700 disabled:cursor-wait disabled:opacity-75"
-                    >
-                      {aiLoading ? (
-                        <>
-                          <SpinnerIcon />
-                          Polishing…
-                        </>
-                      ) : (
-                        <>
-                          <span aria-hidden>✨</span>
-                          Polish with AI
-                        </>
-                      )}
-                    </button>
-                  ) : (
-                    <Link
-                      href="/login?next=/"
-                      onClick={() => {
-                        // Bring the message back after signing in.
-                        handOff(text);
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/30 dark:hover:bg-emerald-500/20"
-                    >
-                      <span aria-hidden>✨</span>
-                      Sign in to use AI
-                    </Link>
-                  ))}
-                {showAi && signedIn && <AiKeyBadge status={aiStatus} />}
-              </div>
-            )}
-            {showAi && signedIn && !aiPolish && aiError && (
-              <p role="alert" className="mt-2 text-xs leading-5 text-red-600 dark:text-red-400">
-                {aiError}
-                {aiErrorLink && (
-                  <>
-                    {" "}
-                    <AddKeyLink>{aiErrorLink === "add" ? "Add your key" : "Open your account"}</AddKeyLink>
-                  </>
-                )}
-              </p>
-            )}
-            {showAi && signedIn && !aiPolish && !aiError && (
-              <p className="mt-1.5 text-[11px] leading-4 text-neutral-500">Polish with AI sends your message to an AI service.</p>
-            )}
+            <p className="text-lg font-bold tracking-tight text-neutral-900 dark:text-white">
+              {verdict === "empty" ? "Ready when you are" : v.label}
+            </p>
+            <p className="mt-0.5 text-[13px] leading-5 text-neutral-500">
+              {verdict === "empty"
+                ? "Type or paste a message to check it."
+                : total === 0
+                  ? "No issues. Safe to send."
+                  : `${total} issue${total > 1 ? "s" : ""} · ${verdict === "risky" ? "fix before sending" : "review before sending"}`}
+            </p>
           </div>
         </div>
 
-        {items.length > 0 && (
-          <div className="flex gap-1.5 overflow-x-auto border-b border-neutral-200 px-5 py-3 dark:border-neutral-800">
-            <FilterChip on={effectiveFilter === "all"} onClick={() => setFilter("all")}>
-              All <span className="tabular-nums opacity-60">{items.length}</span>
-            </FilterChip>
-            {filterTones.map((s) => (
-              <FilterChip key={s} on={effectiveFilter === s} onClick={() => setFilter(filter === s ? "all" : s)}>
-                <span className={`h-2 w-2 rounded-full ${TONE[s].dot}`} />
-                {s === "writing" ? "Writing" : TONE[s].label} <span className="tabular-nums opacity-60">{counts[s]}</span>
-              </FilterChip>
-            ))}
+        {verdict === "empty" && (
+          <div className="mt-5 border-t border-neutral-100 pt-5 dark:border-neutral-800">
+            <p className="text-sm leading-6 text-neutral-500">
+              Problem words are marked right in your text as you type, with a safer way to say them.
+            </p>
+            <button
+              onClick={() => setShowTemplates(true)}
+              onPointerEnter={() => void loadTemplateBrowser()}
+              onFocus={() => void loadTemplateBrowser()}
+              className="mt-3 text-sm font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+            >
+              Start from a template →
+            </button>
           </div>
         )}
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {verdict === "empty" && (
-            <>
-              <EmptyState icon={<ShieldIcon />} title="Nothing to check yet">
-                Policy problems, spelling and grammar mistakes will be highlighted right inside your message.
-              </EmptyState>
-              <div className="-mt-6 flex justify-center pb-10">
+        {filterTones.length > 1 && (
+          <div className="mt-4 flex flex-wrap gap-1.5 text-xs">
+            {filterTones.map((t) => {
+              const on = effectiveFilter === t;
+              return (
                 <button
-                  onClick={() => setShowTemplates(true)}
-                  onPointerEnter={() => void loadTemplateBrowser()}
-                  onFocus={() => void loadTemplateBrowser()}
-                  className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-50 dark:text-emerald-300 dark:ring-emerald-500/30 dark:hover:bg-emerald-500/10"
+                  key={t}
+                  onClick={() => setFilter(on ? "all" : t)}
+                  aria-pressed={on}
+                  title={on ? "Show all" : "Show only these"}
+                  className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition ${
+                    on
+                      ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
+                      : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300"
+                  }`}
                 >
-                  <TemplateIcon />
-                  Start from a template
+                  <span className={`h-1.5 w-1.5 rounded-full ${TONE[t].dot}`} />
+                  {counts[t]} {TONE_WORD[t]}
                 </button>
-              </div>
-            </>
-          )}
-          {text.trim() && items.length === 0 && (
-            <EmptyState icon={<CheckCircleIcon />} title="No issues found" tone="good">
-              This message follows Fiverr&apos;s communication rules.
-            </EmptyState>
-          )}
-          {visible.length > 0 && (
-            <ol ref={listRef} className="flex flex-col gap-2 p-3">
-              {visible.map(({ it, i }) => (
-                <IssueItem
-                  key={it.key}
-                  item={it}
-                  n={i + 1}
-                  active={active === i}
-                  onSelect={() => pick(i)}
-                  onReplace={(v) => replace(it, v)}
-                  onIgnore={it.writing?.kind === "spelling" ? () => addToDictionary(it.match) : undefined}
-                />
-              ))}
-            </ol>
-          )}
-        </div>
+              );
+            })}
+          </div>
+        )}
+
+        {visible.length > 0 && (
+          <ol ref={listRef} className="mt-4 min-h-0 flex-1 overflow-y-auto border-t border-neutral-100 dark:border-neutral-800">
+            {visible.map(({ it, i }) => (
+              <IssueItem
+                key={it.key}
+                item={it}
+                idx={i}
+                active={active === i}
+                onSelect={() => pick(i)}
+                onReplace={(r) => replace(it, r)}
+                onIgnore={it.writing?.kind === "spelling" ? () => addToDictionary(it.match) : undefined}
+              />
+            ))}
+          </ol>
+        )}
+
+        {text.trim() && (
+          <div className="mt-4 flex flex-col gap-2">
+            {counts.writing > 0 && (
+              <button
+                onClick={fixAllWriting}
+                className="w-full rounded-xl border border-neutral-200 px-4 py-2.5 text-sm font-semibold transition hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-800"
+              >
+                Fix all spelling
+              </button>
+            )}
+            <button
+              onClick={copyMessage}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-900 px-4 py-3 text-sm font-semibold text-white transition hover:bg-emerald-800"
+            >
+              {copied && <CheckIcon />}
+              {copied ? "Copied" : "Copy message"}
+            </button>
+          </div>
+        )}
       </aside>
 
       {showTemplates && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-neutral-950/50 backdrop-blur-sm sm:items-center sm:p-6"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-neutral-950/40 backdrop-blur-sm sm:items-center sm:p-6"
           onClick={() => setShowTemplates(false)}
         >
           <div
@@ -841,7 +824,7 @@ export default function MessageChecker({
             onClick={(e) => e.stopPropagation()}
             className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl dark:bg-neutral-900"
           >
-            <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-3.5 dark:border-neutral-800">
+            <div className="flex items-center justify-between border-b border-neutral-100 px-5 py-3.5 dark:border-neutral-800">
               <div>
                 <p className="font-semibold">Message templates</p>
                 <p className="text-xs text-neutral-500">Professional messages that follow Fiverr&apos;s rules.</p>
@@ -861,9 +844,7 @@ export default function MessageChecker({
         </div>
       )}
 
-      {showVersions && (
-        <VersionsPanel versions={versions} current={text} onRestore={restoreVersion} onClose={closeVersions} />
-      )}
+      {showVersions && <VersionsPanel versions={versions} current={text} onRestore={restoreVersion} onClose={closeVersions} />}
       {undo && <UndoToast key={undo.id} message={undo.message} onUndo={undoReplace} onClose={closeUndo} />}
     </div>
   );
@@ -896,29 +877,34 @@ function Highlights({ text, items, active }: { text: string; items: Item[]; acti
 
 function IssueItem({
   item,
-  n,
+  idx,
   active,
   onSelect,
   onReplace,
   onIgnore,
 }: {
   item: Item;
-  n: number;
+  idx: number;
   active: boolean;
   onSelect: () => void;
   onReplace: (v: string) => void;
   onIgnore?: () => void;
 }) {
-  const t = TONE[item.tone];
   const f = item.finding;
   const w = item.writing;
   const shown = item.match.trim() ? item.match : "␣".repeat(Math.min(item.match.length, 3));
+  const title = f ? f.categoryTitle : w!.kind === "spelling" ? "Spelling" : "Grammar";
+  const stop = (fn: () => void) => (e: React.MouseEvent) => {
+    e.stopPropagation();
+    fn();
+  };
 
   return (
-    <li data-idx={n - 1}>
+    <li data-idx={idx} className="border-b border-neutral-100 dark:border-neutral-800">
       <div
         role="button"
         tabIndex={0}
+        aria-expanded={active}
         onClick={onSelect}
         onKeyDown={(e) => {
           if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
@@ -926,165 +912,95 @@ function IssueItem({
             onSelect();
           }
         }}
-        className={`cursor-pointer rounded-xl border p-3 text-left outline-none transition focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
-          active
-            ? "border-neutral-300 bg-neutral-50 shadow-sm dark:border-neutral-600 dark:bg-neutral-800/70"
-            : "border-transparent hover:border-neutral-200 hover:bg-neutral-50 dark:hover:border-neutral-700 dark:hover:bg-neutral-800/40"
-        }`}
+        className="group cursor-pointer rounded-lg py-3.5 outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30"
       >
-        <div className="flex items-start gap-3">
-          <span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] font-semibold ${t.num}`}>
-            {n}
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-2">
-              <span className="truncate text-sm font-semibold">“{shown}”</span>
-              <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium ring-1 ring-inset ${t.pill}`}>
-                {w ? (w.kind === "spelling" ? "Spelling" : "Grammar") : t.label}
-              </span>
-            </div>
-            <p className="mt-0.5 text-xs text-neutral-500">{f ? f.label : w!.label}</p>
+        <div className="flex items-baseline gap-2.5">
+          <span className={`relative -top-px h-1.5 w-1.5 shrink-0 rounded-full ${TONE[item.tone].dot}`} />
+          <p className="min-w-0 flex-1 text-sm font-medium text-neutral-900 group-hover:text-emerald-700 dark:text-white dark:group-hover:text-emerald-400">{title}</p>
+          <span className="max-w-[45%] truncate text-xs text-neutral-400">“{shown}”</span>
+        </div>
+        <p className="mt-1 pl-4 text-[13px] leading-5 text-neutral-500">
+          {f ? (active ? f.reason : f.label) : w!.message}
+        </p>
 
-            {f && (
-              <>
-                {active && <p className="mt-2 text-[13px] leading-5 text-neutral-700 dark:text-neutral-300">{f.reason}</p>}
-                <div className="mt-2 flex gap-2 rounded-lg bg-emerald-50 px-2.5 py-2 text-[13px] leading-5 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300">
-                  <span className="mt-0.5 shrink-0">
-                    <BulbIcon />
-                  </span>
-                  <span>{f.suggestion}</span>
-                </div>
-              </>
-            )}
+        {active && f && (
+          <p className="ml-4 mt-2.5 rounded-lg bg-emerald-50 px-3 py-2.5 text-[13px] leading-5 text-emerald-900 dark:bg-emerald-500/10 dark:text-emerald-200">
+            <span className="font-semibold">Try: </span>
+            {f.suggestion}
+          </p>
+        )}
 
-            {w && (
-              <>
-                {active && <p className="mt-1.5 text-[13px] leading-5 text-neutral-700 dark:text-neutral-300">{w.message}</p>}
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  {w.replacements.map((r) => (
-                    <button
-                      key={r}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onReplace(r);
-                      }}
-                      className="rounded-md bg-violet-600 px-2.5 py-1 text-[13px] font-medium text-white shadow-sm hover:bg-violet-700"
-                    >
-                      {r.trim() ? r : "Fix spacing"}
-                    </button>
-                  ))}
-                  {onIgnore && (
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onIgnore();
-                      }}
-                      className="rounded-md px-2 py-1 text-[13px] text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
-                    >
-                      Add to dictionary
-                    </button>
-                  )}
-                </div>
-              </>
+        {active && w && (
+          <div className="ml-4 mt-2.5 flex flex-wrap items-center gap-1.5">
+            {w.replacements.map((r) => (
+              <button
+                key={r}
+                onClick={stop(() => onReplace(r))}
+                className="rounded-md bg-neutral-100 px-2 py-1 text-[13px] font-medium text-neutral-800 transition hover:bg-emerald-50 hover:text-emerald-800 dark:bg-neutral-800 dark:text-neutral-200"
+              >
+                {r.trim() ? r : "Fix spacing"}
+              </button>
+            ))}
+            {onIgnore && (
+              <button onClick={stop(onIgnore)} className="ml-1 text-[13px] text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200">
+                Add to dictionary
+              </button>
             )}
           </div>
-        </div>
+        )}
       </div>
     </li>
   );
 }
 
-function ScoreRing({ score, color }: { score: number; color: string }) {
-  const r = 26;
+function ScoreRing({ score, color, empty }: { score: number; color: string; empty: boolean }) {
+  const r = 15.5;
   const c = 2 * Math.PI * r;
   return (
-    <div className="relative h-16 w-16 shrink-0">
-      <svg viewBox="0 0 64 64" className="h-16 w-16 -rotate-90">
-        <circle cx="32" cy="32" r={r} fill="none" strokeWidth="6" className="stroke-neutral-100 dark:stroke-neutral-800" />
+    <div className="relative h-[84px] w-[84px] shrink-0" title={empty ? undefined : `Risk ${score} / 100`}>
+      <svg viewBox="0 0 36 36" className="h-full w-full -rotate-90">
+        <circle cx="18" cy="18" r={r} fill="none" strokeWidth="3.5" className="stroke-neutral-100 dark:stroke-neutral-800" />
         <circle
-          cx="32"
-          cy="32"
+          cx="18"
+          cy="18"
           r={r}
           fill="none"
           stroke={color}
-          strokeWidth="6"
+          strokeWidth="3.5"
           strokeLinecap="round"
           strokeDasharray={c}
           strokeDashoffset={c - (c * score) / 100}
-          style={{ transition: "stroke-dashoffset .4s ease, stroke .4s ease" }}
+          style={{ transition: "stroke-dashoffset .5s ease, stroke .4s ease" }}
         />
       </svg>
-      <div className="absolute inset-0 grid place-items-center">
-        <span className="text-lg font-bold tabular-nums leading-none">{score}</span>
-      </div>
+      <span className="absolute inset-0 grid place-items-center text-[22px] font-bold tabular-nums tracking-tight">
+        {empty ? "–" : score}
+      </span>
     </div>
   );
 }
 
-function EmptyState({
-  icon,
-  title,
-  children,
-  tone,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  children: React.ReactNode;
-  tone?: "good";
-}) {
-  return (
-    <div className="flex flex-col items-center px-6 py-12 text-center">
-      <div
-        className={`mb-3 grid h-11 w-11 place-items-center rounded-full ${
-          tone === "good"
-            ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400"
-            : "bg-neutral-100 text-neutral-400 dark:bg-neutral-800"
-        }`}
-      >
-        {icon}
-      </div>
-      <p className="text-sm font-medium">{title}</p>
-      <p className="mt-1 max-w-[260px] text-sm text-neutral-500">{children}</p>
-    </div>
-  );
-}
-
-function FilterChip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      onClick={onClick}
-      className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
-        on
-          ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
-          : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300"
-      }`}
-    >
-      {children}
-    </button>
-  );
-}
-
-function ToolbarButton({ children, ...p }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button
-      {...p}
-      className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] text-neutral-600 hover:bg-neutral-100 disabled:pointer-events-none disabled:opacity-40 dark:text-neutral-400 dark:hover:bg-neutral-800"
-    >
-      {children}
-    </button>
-  );
-}
-
-function Switch({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+function Switch({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
   return (
     <button
       type="button"
       role="switch"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className={`relative mt-0.5 h-6 w-10 shrink-0 rounded-full transition ${checked ? "bg-emerald-600" : "bg-neutral-300 dark:bg-neutral-700"}`}
+      aria-checked={on}
+      onClick={() => onChange(!on)}
+      className={`relative h-5 w-9 shrink-0 rounded-full transition ${on ? "bg-emerald-600" : "bg-neutral-300 dark:bg-neutral-700"}`}
     >
-      <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${checked ? "left-[18px]" : "left-0.5"}`} />
+      <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${on ? "left-[18px]" : "left-0.5"}`} />
+    </button>
+  );
+}
+
+function TextButton({ children, ...p }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      {...p}
+      className="rounded-md px-1.5 py-1 text-[13px] text-neutral-500 sm:px-2 transition hover:text-neutral-900 disabled:pointer-events-none disabled:opacity-40 dark:hover:text-white"
+    >
+      {children}
     </button>
   );
 }
