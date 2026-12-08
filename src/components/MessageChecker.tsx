@@ -12,6 +12,7 @@ import { handOff, takeHandoff } from "@/lib/handoff";
 import { TONE, type Tone } from "@/components/checker-styles";
 import { CheckIcon, CloseIcon, SparkleIcon, SpinnerIcon } from "@/components/checker-icons";
 import type { AiPolish } from "@/components/AiPolishPanel";
+import { CheckerSettings } from "@/components/CheckerSettings";
 import { useMe } from "@/hooks/useMe";
 import { AddKeyLink, AiKeyBadge, rateAiAnswer, statusAfterAnswer, useAiStatus } from "@/components/AiShared";
 import { replaceTextareaValue, useVersionHistory, type Version, type VersionSource } from "@/hooks/useVersionHistory";
@@ -45,6 +46,7 @@ const TONE_WORD: Record<Tone, string> = { high: "high", medium: "medium", low: "
 const WEIGHT: Record<Severity, number> = { high: 40, medium: 15, low: 3 };
 const WORDS_KEY = "fmg-custom-words";
 const DICT_KEY = "fmg-dictionary";
+const WRITING_KEY = "fmg-check-writing";
 /** The message in the editor, so a page refresh keeps it (this browser only). */
 const DRAFT_KEY = "fmg-draft";
 /** Earlier versions of the message (this browser only). */
@@ -138,6 +140,7 @@ export default function MessageChecker({
     try {
       setCustomInput(localStorage.getItem(WORDS_KEY) ?? "");
       setDictionary(JSON.parse(localStorage.getItem(DICT_KEY) ?? "[]"));
+      setCheckWriting(localStorage.getItem(WRITING_KEY) !== "off");
     } catch {}
   }, [saveVersion]);
   useEffect(() => {
@@ -151,8 +154,9 @@ export default function MessageChecker({
     try {
       localStorage.setItem(WORDS_KEY, customInput);
       localStorage.setItem(DICT_KEY, JSON.stringify(dictionary));
+      localStorage.setItem(WRITING_KEY, checkWriting ? "on" : "off");
     } catch {}
-  }, [customInput, dictionary]);
+  }, [customInput, dictionary, checkWriting]);
 
   /* ---------- editor sizing & programmatic selection ---------- */
   useLayoutEffect(() => {
@@ -183,6 +187,11 @@ export default function MessageChecker({
   // for them: React shows each keystroke first and re-runs the checks when it has time.
   const deferredText = useDeferredValue(text);
   const policy = useMemo(() => analyzeMessage(deferredText, customWords, policyConfig), [deferredText, customWords, policyConfig]);
+  /** Blocked words (lower case) that are in the message now. */
+  const foundWords = useMemo(
+    () => new Set(policy.findings.filter((f) => f.ruleId === "custom").map((f) => f.match.toLowerCase().replace(/\s+/g, " "))),
+    [policy.findings],
+  );
   const { issues: spelling } = useSpelling(deferredText, ignored, checkWriting);
   const grammar = useMemo(() => (checkWriting ? grammarIssues(deferredText) : []), [deferredText, checkWriting]);
 
@@ -618,70 +627,17 @@ export default function MessageChecker({
         )}
 
         {/* Checks summary + settings */}
-        <div className="text-[13px]">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-neutral-500">
-              <span className="font-medium text-neutral-900 dark:text-white">Checks:</span> Policy · Contact
-              {checkWriting ? " · Spelling" : ""}
-            </p>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen((o) => !o)}
-              aria-expanded={settingsOpen}
-              className="font-medium text-emerald-700 hover:underline dark:text-emerald-400"
-            >
-              {settingsOpen ? "Done" : "Settings"}
-            </button>
-          </div>
-          {settingsOpen && (
-            <div className="mt-3 flex animate-fade-in flex-col gap-5 rounded-xl border border-neutral-200 p-4 dark:border-neutral-800">
-              <label className="flex items-center justify-between gap-4">
-                <span>
-                  <span className="block text-sm font-medium text-neutral-900 dark:text-white">Spelling &amp; grammar</span>
-                  <span className="text-neutral-500">Policy and contact checks are always on.</span>
-                </span>
-                <Switch on={checkWriting} onChange={setCheckWriting} />
-              </label>
-              <div>
-                <label htmlFor="custom" className="block text-sm font-medium text-neutral-900 dark:text-white">
-                  Your blocked words
-                </label>
-                <p className="mb-2 text-neutral-500">Comma separated. Saved in this browser only.</p>
-                <input
-                  id="custom"
-                  value={customInput}
-                  onChange={(e) => setCustomInput(e.target.value)}
-                  placeholder="e.g. urgent, guarantee, cheap"
-                  className="w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm outline-none focus:border-neutral-400 dark:border-neutral-700 dark:bg-neutral-950"
-                />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-neutral-900 dark:text-white">Your dictionary</p>
-                <p className="text-neutral-500">
-                  {dictionary.length
-                    ? "These words are never marked as misspelled."
-                    : "Use \"Add to dictionary\" on a spelling issue to stop it being flagged."}
-                </p>
-                {dictionary.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {dictionary.map((w) => (
-                      <span key={w} className="flex items-center gap-1 rounded-md bg-neutral-100 py-0.5 pl-2 pr-1 text-xs dark:bg-neutral-800">
-                        {w}
-                        <button
-                          aria-label={`Remove ${w}`}
-                          onClick={() => setDictionary((d) => d.filter((x) => x !== w))}
-                          className="grid h-4 w-4 place-items-center rounded text-neutral-400 hover:text-neutral-800 dark:hover:text-white"
-                        >
-                          ×
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
+        <CheckerSettings
+          open={settingsOpen}
+          onOpenChange={setSettingsOpen}
+          checkWriting={checkWriting}
+          onCheckWriting={setCheckWriting}
+          words={customWords}
+          onWords={(w) => setCustomInput(w.join(", "))}
+          found={foundWords}
+          dictionary={dictionary}
+          onDictionary={setDictionary}
+        />
 
         {aiPolish && (
           <AiPolishPanel
@@ -984,20 +940,6 @@ function ScoreRing({ score, color, empty }: { score: number; color: string; empt
         {empty ? "–" : score}
       </span>
     </div>
-  );
-}
-
-function Switch({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      onClick={() => onChange(!on)}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition ${on ? "bg-emerald-600" : "bg-neutral-300 dark:bg-neutral-700"}`}
-    >
-      <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${on ? "left-[18px]" : "left-0.5"}`} />
-    </button>
   );
 }
 

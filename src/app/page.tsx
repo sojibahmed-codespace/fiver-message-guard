@@ -27,7 +27,7 @@ export default async function Home() {
           siteDictionary={dictionary}
           aiAvailable={aiAvailable}
         />
-        <p className="mt-16 text-xs text-neutral-400">
+        {/* <p className="mt-16 text-xs text-neutral-400">
           Not affiliated with Fiverr. This is a helper tool and can&apos;t
           guarantee how Fiverr reviews a message. See Fiverr&apos;s{" "}
           <a
@@ -48,7 +48,7 @@ export default async function Home() {
             Community Standards
           </a>
           .
-        </p>
+        </p> */}
       </main>
     </div>
   );
