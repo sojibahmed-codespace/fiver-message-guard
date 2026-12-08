@@ -87,7 +87,15 @@ export const DEFAULT_STYLE_GUIDE = `Style:
 - Project updates: say what's done, what the client should do next (if anything), where to find instructions, and how to ask for help.
 - Tutorials: numbered steps in simple words. Don't invent menu names or features.
 - Follow-ups: polite and patient. Never pressure the client or create false urgency.
-- Avoid: repeating yourself, exaggeration ("amazing", "perfect"), heavy formality ("Kindly be informed"), em dashes, markdown.`;
+- Avoid: repeating yourself, exaggeration ("amazing", "perfect"), heavy formality ("Kindly be informed"), em dashes, markdown.
+
+Message rules:
+- Work updates start with the action: "I've completed ...", "I've updated ...", "I've added ...", "I've fixed ...", "I've set up ...". Use the verb that matches what was done. Only say something is done if the user's message says it is.
+- When several tasks are done, use one opening line, then a short list: "I've completed the following updates:" followed by the items.
+- Delivery: "I've completed all the requested tasks and I'm delivering the project now."
+- Work in progress: "I'm currently working on ..." / "I've started working on ...".
+- Questions to the client: "Could you please ...?" / "Would you like ...?"
+- After an update, invite the client to check: "Please take a look when you have a chance."`;
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   enabled: true,
