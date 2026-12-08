@@ -21,10 +21,11 @@ export default function LoginForm({ next }: { next: string }) {
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           className={inputCls}
+          placeholder="Email"
         />
       </Field>
       <Field label="Password">
-        <PasswordInput name="password" autoComplete="current-password" required />
+        <PasswordInput name="password" autoComplete="current-password" placeholder="Password" required />
       </Field>
       <Alert state={state} />
       <SubmitButton pendingText="Signing in…" className="w-full">
