@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -17,7 +18,10 @@ import {
 import { handOff } from "@/lib/handoff";
 import { PolicyStatus, RatingButtons, rateAiAnswer } from "@/components/AiShared";
 import { replaceTextareaValue, useVersionHistory, type Version } from "@/hooks/useVersionHistory";
-import { UndoToast, VersionsButton, VersionsPanel, useUndoShortcut } from "@/components/VersionHistory";
+import { UndoToast, VersionsButton, useUndoShortcut } from "@/components/VersionHistory";
+
+/* Loaded only when opened. */
+const VersionsPanel = dynamic(() => import("@/components/VersionsPanel").then((m) => m.VersionsPanel), { ssr: false });
 
 /** Tone and length, remembered in this browser. */
 const PREFS_KEY = "fmg-reply-prefs";

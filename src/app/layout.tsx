@@ -1,15 +1,21 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
 
+// next/font self-hosts the fonts (no request to Google from the browser).
 const geistSans = Geist({
   variable: "--font-geist-sans",
   subsets: ["latin"],
+  display: "swap",
 });
 
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+  display: "swap",
+  // Only used for small code bits; don't preload it with the page.
+  preload: false,
 });
 
 export const metadata: Metadata = {
@@ -28,6 +34,8 @@ export default function RootLayout({
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
         {children}
+        {/* Real visitors' page speed in the Vercel dashboard (turn it on in the project settings). */}
+        <SpeedInsights />
       </body>
     </html>
   );

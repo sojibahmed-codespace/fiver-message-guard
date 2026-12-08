@@ -1,66 +1,36 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { analyzeMessage, messageRanges, type Finding, type PolicyConfig } from "@/lib/analyzer";
 import type { Template, TemplateCategoryInfo } from "@/lib/templates";
 import type { Severity } from "@/lib/rules";
 import { grammarIssues, useSpelling, type WritingIssue } from "@/lib/writing";
 import { AI_MAX_MESSAGE } from "@/lib/ai/constants";
 import { handOff, takeHandoff } from "@/lib/handoff";
-import TemplateBrowser from "@/components/TemplateBrowser";
-import { PolicyStatus, RatingButtons, rateAiAnswer } from "@/components/AiShared";
+import { TONE, type Tone } from "@/components/checker-styles";
+import { CopyIcon, CheckIcon, TrashIcon, ChevronIcon, SettingsIcon, BulbIcon, ShieldIcon, WandIcon, TemplateIcon, CloseIcon, CheckCircleIcon, SpinnerIcon } from "@/components/checker-icons";
+import type { AiPolish } from "@/components/AiPolishPanel";
+import { useMe } from "@/hooks/useMe";
+import { rateAiAnswer } from "@/components/AiShared";
 import { replaceTextareaValue, useVersionHistory, type Version, type VersionSource } from "@/hooks/useVersionHistory";
-import {
-  DiffLegend,
-  DiffText,
-  RestoreIcon,
-  UndoToast,
-  VersionsButton,
-  VersionsPanel,
-  useUndoShortcut,
-} from "@/components/VersionHistory";
+import { RestoreIcon, UndoToast, VersionsButton, useUndoShortcut } from "@/components/VersionHistory";
+
+/* Loaded only when first needed, so they aren't part of the page's first download. */
+const loadTemplateBrowser = () => import("@/components/TemplateBrowser");
+const loadAiPolishPanel = () => import("@/components/AiPolishPanel");
+const TemplateBrowser = dynamic(loadTemplateBrowser, {
+  ssr: false,
+  loading: () => <p className="p-6 text-sm text-neutral-500">Loading templates…</p>,
+});
+const AiPolishPanel = dynamic(loadAiPolishPanel, { ssr: false });
+const VersionsPanel = dynamic(() => import("@/components/VersionsPanel").then((m) => m.VersionsPanel), { ssr: false });
 
 /* ------------------------------------------------------------------ */
 /* Styling tokens                                                      */
 /* ------------------------------------------------------------------ */
 
-type Tone = Severity | "writing";
-
-const TONE: Record<Tone, { label: string; mark: string; markActive: string; pill: string; num: string; dot: string }> = {
-  high: {
-    label: "High",
-    mark: "bg-red-500/15 shadow-[inset_0_-2px_0_0_rgb(239_68_68)]",
-    markActive: "bg-red-500/30 shadow-[inset_0_-2px_0_0_rgb(239_68_68),0_0_0_2px_rgb(239_68_68/0.5)]",
-    pill: "bg-red-50 text-red-700 ring-red-200 dark:bg-red-500/10 dark:text-red-300 dark:ring-red-500/30",
-    num: "bg-red-500 text-white",
-    dot: "bg-red-500",
-  },
-  medium: {
-    label: "Medium",
-    mark: "bg-amber-400/20 shadow-[inset_0_-2px_0_0_rgb(245_158_11)]",
-    markActive: "bg-amber-400/40 shadow-[inset_0_-2px_0_0_rgb(245_158_11),0_0_0_2px_rgb(245_158_11/0.5)]",
-    pill: "bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-500/30",
-    num: "bg-amber-500 text-white",
-    dot: "bg-amber-500",
-  },
-  low: {
-    label: "Low",
-    mark: "bg-sky-400/15 shadow-[inset_0_-2px_0_0_rgb(56_189_248)]",
-    markActive: "bg-sky-400/35 shadow-[inset_0_-2px_0_0_rgb(56_189_248),0_0_0_2px_rgb(56_189_248/0.5)]",
-    pill: "bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-500/10 dark:text-sky-300 dark:ring-sky-500/30",
-    num: "bg-sky-500 text-white",
-    dot: "bg-sky-500",
-  },
-  writing: {
-    label: "Writing",
-    mark: "shadow-[inset_0_-2px_0_0_rgb(139_92_246)]",
-    markActive: "bg-violet-500/20 shadow-[inset_0_-2px_0_0_rgb(139_92_246),0_0_0_2px_rgb(139_92_246/0.45)]",
-    pill: "bg-violet-50 text-violet-700 ring-violet-200 dark:bg-violet-500/10 dark:text-violet-300 dark:ring-violet-500/30",
-    num: "bg-violet-500 text-white",
-    dot: "bg-violet-500",
-  },
-};
 
 const VERDICT = {
   empty: { title: "Waiting for a message", sub: "Type or paste a message to check it.", color: "#a3a3a3" },
@@ -93,17 +63,6 @@ type Item = {
 
 type Filter = Tone | "all";
 
-/** A "Polish with AI" answer from /api/ai/polish. */
-type AiPolish = {
-  id: number;
-  /** The message that was sent to the AI. */
-  original: string;
-  text: string;
-  notes: string;
-  /** Uses left today; null = no daily limit (admins). */
-  remaining: number | null;
-  rating: 0 | 1 | -1;
-};
 
 /* ------------------------------------------------------------------ */
 
@@ -116,7 +75,6 @@ interface Props {
   siteDictionary: string[];
   /** An AI key is configured and AI is turned on. */
   aiAvailable?: boolean;
-  signedIn?: boolean;
 }
 
 export default function MessageChecker({
@@ -125,8 +83,10 @@ export default function MessageChecker({
   policyConfig,
   siteDictionary,
   aiAvailable = false,
-  signedIn = false,
 }: Props) {
+  // The page is static, so who is signed in comes from the browser (GET /api/me).
+  // While unknown, assume signed in: the AI request itself checks, and a 401 shows "Sign in".
+  const signedIn = useMe() !== null;
   const [text, setText] = useState("");
   const [conversation, setConversation] = useState(false);
   const [customInput, setCustomInput] = useState("");
@@ -210,9 +170,12 @@ export default function MessageChecker({
     [dictionary, siteDictionary],
   );
 
-  const policy = useMemo(() => analyzeMessage(text, customWords, policyConfig), [text, customWords, policyConfig]);
-  const { issues: spelling } = useSpelling(text, ignored, checkWriting);
-  const grammar = useMemo(() => (checkWriting ? grammarIssues(text) : []), [text, checkWriting]);
+  // The analysis and the highlights follow a deferred copy of the text, so typing never waits
+  // for them: React shows each keystroke first and re-runs the checks when it has time.
+  const deferredText = useDeferredValue(text);
+  const policy = useMemo(() => analyzeMessage(deferredText, customWords, policyConfig), [deferredText, customWords, policyConfig]);
+  const { issues: spelling } = useSpelling(deferredText, ignored, checkWriting);
+  const grammar = useMemo(() => (checkWriting ? grammarIssues(deferredText) : []), [deferredText, checkWriting]);
 
   const items: Item[] = useMemo(() => {
     const list: Item[] = policy.findings.map((f) => ({
@@ -265,7 +228,7 @@ export default function MessageChecker({
 
   const messages = useMemo(() => {
     if (!conversation) return [];
-    return messageRanges(text).map((r) => {
+    return messageRanges(deferredText).map((r) => {
       const fs = items.filter((f) => f.tone !== "writing" && f.start >= r.start && f.start < r.end);
       const worst: Severity | null = fs.some((f) => f.tone === "high")
         ? "high"
@@ -274,9 +237,9 @@ export default function MessageChecker({
           : fs.length
             ? "low"
             : null;
-      return { ...r, preview: text.slice(r.start, r.end), count: fs.length, worst };
+      return { ...r, preview: deferredText.slice(r.start, r.end), count: fs.length, worst };
     });
-  }, [conversation, text, items]);
+  }, [conversation, deferredText, items]);
 
   /* ---------- actions ---------- */
   function selectRange(start: number, end: number) {
@@ -295,6 +258,8 @@ export default function MessageChecker({
   }
 
   function replace(item: Item, value: string) {
+    // The items can be one render behind the text (deferred); don't edit a range that moved.
+    if (text.slice(item.start, item.end) !== item.match) return;
     const caret = item.start + value.length;
     setSelected(null);
     // Typed into the textarea, so Ctrl/Cmd+Z can undo a single fix too.
@@ -384,6 +349,8 @@ export default function MessageChecker({
 
   async function requestAiPolish(message: string) {
     if (aiLoading) return;
+    // Fetch the result panel's code while the AI is thinking.
+    void loadAiPolishPanel();
     if (message.trim().length > AI_MAX_MESSAGE) {
       setAiError(`Your message is too long for AI. The limit is ${AI_MAX_MESSAGE.toLocaleString("en-US")} characters.`);
       return;
@@ -500,6 +467,8 @@ export default function MessageChecker({
             <div className="flex items-center gap-1">
               <button
                 onClick={() => setShowTemplates(true)}
+                onPointerEnter={() => void loadTemplateBrowser()}
+                onFocus={() => void loadTemplateBrowser()}
                 className="mr-1 flex items-center gap-1.5 rounded-md bg-emerald-50 px-2.5 py-1.5 text-[13px] font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-100 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/30 dark:hover:bg-emerald-500/20"
               >
                 <TemplateIcon />
@@ -554,7 +523,7 @@ export default function MessageChecker({
               Grammarly extension both work on this textarea. */}
           <div className="relative">
             <div aria-hidden className={`${EDITOR_TEXT} pointer-events-none absolute inset-0 text-transparent`}>
-              <Highlights text={text} items={items} active={active} />
+              <Highlights text={deferredText} items={items} active={active} />
               {"\n"}
             </div>
             <textarea
@@ -794,6 +763,8 @@ export default function MessageChecker({
               <div className="-mt-6 flex justify-center pb-10">
                 <button
                   onClick={() => setShowTemplates(true)}
+                  onPointerEnter={() => void loadTemplateBrowser()}
+                  onFocus={() => void loadTemplateBrowser()}
                   className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-50 dark:text-emerald-300 dark:ring-emerald-500/30 dark:hover:bg-emerald-500/10"
                 >
                   <TemplateIcon />
@@ -990,174 +961,6 @@ function IssueItem({
   );
 }
 
-/** Text with the checker's policy findings highlighted (read-only). */
-function MarkedText({ text, customWords, policyConfig }: { text: string; customWords: string[]; policyConfig: PolicyConfig }) {
-  const { segments } = useMemo(() => analyzeMessage(text, customWords, policyConfig), [text, customWords, policyConfig]);
-  return (
-    <>
-      {segments.map((s, i) =>
-        s.finding ? (
-          <mark key={i} title={s.finding.label} className={`rounded-[3px] text-inherit ${TONE[s.finding.severity].mark}`}>
-            {s.text}
-          </mark>
-        ) : (
-          <Fragment key={i}>{s.text}</Fragment>
-        ),
-      )}
-    </>
-  );
-}
-
-function AiPolishPanel({
-  panelRef,
-  polish,
-  error,
-  loading,
-  customWords,
-  policyConfig,
-  onAccept,
-  onRetry,
-  onDismiss,
-  onRate,
-}: {
-  panelRef: React.RefObject<HTMLDivElement | null>;
-  polish: AiPolish;
-  error: string | null;
-  loading: boolean;
-  customWords: string[];
-  policyConfig: PolicyConfig;
-  onAccept: () => void;
-  onRetry: () => void;
-  onDismiss: () => void;
-  onRate: (rating: 1 | -1) => void;
-}) {
-  const [view, setView] = useState<"changes" | "clean">("changes");
-  return (
-    <div
-      ref={panelRef}
-      aria-label="AI suggestion"
-      role="region"
-      className="scroll-mt-4 overflow-hidden rounded-2xl border border-emerald-200 bg-white shadow-sm dark:border-emerald-500/30 dark:bg-neutral-900"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-neutral-200 px-4 py-2.5 dark:border-neutral-800">
-        <p className="flex items-center gap-2 text-sm font-semibold">
-          <span aria-hidden>✨</span>
-          AI suggestion
-        </p>
-        <div className="flex items-center gap-3">
-          <span className="text-xs text-neutral-500">
-            {polish.remaining === null ? "No daily limit (admin)" : `Uses left today: ${polish.remaining}`}
-          </span>
-          <button
-            onClick={onDismiss}
-            aria-label="Close suggestion"
-            className="-mr-1.5 grid h-7 w-7 place-items-center rounded-md text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
-          >
-            <CloseIcon />
-          </button>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
-        <div className="inline-flex rounded-lg bg-neutral-100 p-0.5 text-[13px] dark:bg-neutral-800" role="tablist" aria-label="Suggestion view">
-          {([
-            ["changes", "Show changes"],
-            ["clean", "Clean view"],
-          ] as const).map(([v, l]) => (
-            <button
-              key={v}
-              type="button"
-              role="tab"
-              aria-selected={view === v}
-              onClick={() => setView(v)}
-              className={`rounded-md px-3 py-1 font-medium transition ${
-                view === v
-                  ? "bg-white text-neutral-900 shadow-sm dark:bg-neutral-700 dark:text-white"
-                  : "text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200"
-              }`}
-            >
-              {l}
-            </button>
-          ))}
-        </div>
-        {view === "changes" && <DiffLegend removed="removed" added="added" />}
-      </div>
-
-      {view === "changes" ? (
-        <div className="p-4 pb-3">
-          <div className="max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-neutral-50 px-3.5 py-3 text-sm leading-6 text-neutral-800 ring-1 ring-inset ring-neutral-200 dark:bg-neutral-800/60 dark:text-neutral-200 dark:ring-neutral-700">
-            <DiffText before={polish.original} after={polish.text} />
-          </div>
-        </div>
-      ) : (
-        <div className="grid gap-3 p-4 pb-3 sm:grid-cols-2">
-          <div className="min-w-0">
-            <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-neutral-500">Original</p>
-            <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-neutral-50 px-3.5 py-3 text-sm leading-6 text-neutral-600 dark:bg-neutral-800/60 dark:text-neutral-400">
-              <MarkedText text={polish.original} customWords={customWords} policyConfig={policyConfig} />
-            </div>
-          </div>
-          <div className="min-w-0">
-            <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-emerald-700 dark:text-emerald-400">Suggestion</p>
-            <div className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-emerald-50/60 px-3.5 py-3 text-sm leading-6 text-neutral-900 ring-1 ring-inset ring-emerald-200 dark:bg-emerald-500/5 dark:text-neutral-100 dark:ring-emerald-500/25">
-              <MarkedText text={polish.text} customWords={customWords} policyConfig={policyConfig} />
-            </div>
-          </div>
-        </div>
-      )}
-
-      <div className="flex flex-col gap-2 px-4 pb-4">
-        <PolicyStatus text={polish.text} customWords={customWords} policyConfig={policyConfig} />
-        {polish.notes && (
-          <div className="flex gap-2 rounded-lg bg-neutral-50 px-3 py-2 text-[13px] leading-5 text-neutral-700 dark:bg-neutral-800/60 dark:text-neutral-300">
-            <span className="mt-0.5 shrink-0 text-neutral-400">
-              <BulbIcon />
-            </span>
-            <span>{polish.notes}</span>
-          </div>
-        )}
-        {error && (
-          <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-[13px] leading-5 text-red-700 dark:bg-red-500/10 dark:text-red-300">
-            {error}
-          </p>
-        )}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 border-t border-neutral-200 px-4 py-3 dark:border-neutral-800">
-        <button
-          onClick={onAccept}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-medium text-white shadow-sm hover:bg-emerald-700"
-        >
-          <CheckIcon />
-          Accept
-        </button>
-        <button
-          onClick={onRetry}
-          disabled={loading}
-          aria-busy={loading}
-          className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-neutral-700 ring-1 ring-inset ring-neutral-200 hover:bg-neutral-50 disabled:cursor-wait disabled:opacity-60 dark:text-neutral-200 dark:ring-neutral-700 dark:hover:bg-neutral-800"
-        >
-          {loading ? <SpinnerIcon /> : <RetryIcon />}
-          {loading ? "Trying…" : "Try again"}
-        </button>
-        <button
-          onClick={onDismiss}
-          className="rounded-lg px-3 py-2 text-sm text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
-        >
-          Dismiss
-        </button>
-        <div className="ml-auto">
-          <RatingButtons rating={polish.rating} onRate={onRate} />
-        </div>
-      </div>
-
-      <p className="border-t border-neutral-200 bg-neutral-50/60 px-4 py-2 text-[11px] leading-4 text-neutral-500 dark:border-neutral-800 dark:bg-neutral-950/30">
-        Your message is sent to an AI service to write this suggestion.
-      </p>
-    </div>
-  );
-}
-
 function ScoreRing({ score, color }: { score: number; color: string }) {
   const r = 26;
   const c = 2 * Math.PI * r;
@@ -1252,29 +1055,3 @@ function Switch({ checked, onChange }: { checked: boolean; onChange: (v: boolean
     </button>
   );
 }
-
-/* ------------------------------ Icons ------------------------------ */
-
-const I = (d: React.ReactNode, size = 16) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    {d}
-  </svg>
-);
-const CopyIcon = () => I(<><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>, 14);
-const CheckIcon = () => I(<path d="M20 6 9 17l-5-5" />, 14);
-const TrashIcon = () => I(<><path d="M3 6h18" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></>, 14);
-const ChevronIcon = () => I(<path d="m6 9 6 6 6-6" />);
-const SettingsIcon = () => I(<><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" /></>);
-const BulbIcon = () => I(<><path d="M9 18h6M10 22h4" /><path d="M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z" /></>, 14);
-const ShieldIcon = () => I(<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />, 20);
-const WandIcon = () => I(<><path d="m15 4 5 5L9 20l-5-5z" /><path d="M14 6l4 4" /></>, 12);
-const TemplateIcon = () => I(<><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M7 8h10M7 12h10M7 16h6" /></>, 14);
-const CloseIcon = () => I(<path d="M18 6 6 18M6 6l12 12" />);
-const CheckCircleIcon = () => I(<><circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" /></>, 20);
-const RetryIcon = () => I(<><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16" /><path d="M3 21v-5h5" /></>, 14);
-const SpinnerIcon = () => (
-  <svg width={12} height={12} viewBox="0 0 24 24" fill="none" className="animate-spin" aria-hidden>
-    <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" opacity="0.25" />
-    <path d="M22 12a10 10 0 0 0-10-10" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
-  </svg>
-);

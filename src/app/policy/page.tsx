@@ -3,7 +3,8 @@ import { activeRules } from "@/lib/analyzer";
 import { getPolicyConfig, getSettings } from "@/lib/data";
 import { CATEGORY_INFO, patternKeywords, type Category } from "@/lib/rules";
 
-export const dynamic = "force-dynamic";
+/** Static page (ISR): the data is cached and admin edits revalidate it; this is only a safety net. */
+export const revalidate = 3600;
 
 export const metadata = { title: "Policy rules · Fiverr Message Guard" };
 

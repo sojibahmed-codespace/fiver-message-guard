@@ -132,6 +132,13 @@ export const aiUsage = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.day] })],
 );
 
+/**
+ * Bump this whenever SCHEMA_SQL changes. Startup compares it with the version stored in
+ * `settings` (key "schemaVersion") and runs SCHEMA_SQL only when they differ (see src/db/index.ts).
+ * The stored value also includes a hash of SCHEMA_SQL, so a forgotten bump still runs the new SQL.
+ */
+export const SCHEMA_VERSION = 1;
+
 /** SQL that creates the tables above. Safe to run repeatedly. */
 export const SCHEMA_SQL = [
   // The old admin-only accounts table, replaced by "users". Removes every old admin account.

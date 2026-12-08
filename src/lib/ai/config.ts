@@ -1,7 +1,9 @@
 import "server-only";
 import { eq } from "drizzle-orm";
+import { unstable_cache } from "next/cache";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
+import { CACHE_SECONDS, TAG } from "@/lib/cache-tags";
 
 /* ------------------------------------------------------------------ */
 /* Environment (secrets: server only, never sent to the browser)       */
@@ -155,10 +157,19 @@ export const aiSettingsSchema = z
   })
   .catch(d);
 
+/** The saved "ai" settings row, cached (tag "ai"; admin actions revalidate it after saving). */
+const getSavedAiSettings = unstable_cache(
+  async (): Promise<unknown> => {
+    const db = await getDb();
+    const [row] = await db.select().from(schema.settings).where(eq(schema.settings.key, "ai"));
+    return row?.value ?? {};
+  },
+  ["ai-settings"],
+  { tags: [TAG.ai], revalidate: CACHE_SECONDS },
+);
+
 export async function getAiSettings(): Promise<AiSettings> {
-  const db = await getDb();
-  const [row] = await db.select().from(schema.settings).where(eq(schema.settings.key, "ai"));
-  return aiSettingsSchema.parse(row?.value ?? {});
+  return aiSettingsSchema.parse(await getSavedAiSettings());
 }
 
 /** What the admin panel may show about the AI setup. Never includes the key. */

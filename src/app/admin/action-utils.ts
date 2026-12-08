@@ -1,13 +1,18 @@
 import "server-only";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
+import type { CacheTag } from "@/lib/cache-tags";
 import type { z } from "zod";
 
 /** Shared by the admin server actions (actions.ts, ai-actions.ts). */
 
 export type FormState = { error?: string; ok?: string } | undefined;
 
-/** Public pages read from the database, so refresh them after every change. */
-export function refreshSite() {
+/**
+ * After an admin change: clears the cached data for the given tags (what changed, see
+ * src/lib/cache-tags.ts) and re-renders the pages, so the change shows on the site right away.
+ */
+export function refreshSite(tag: CacheTag, ...more: CacheTag[]) {
+  for (const t of [tag, ...more]) revalidateTag(t);
   revalidatePath("/", "layout");
 }
 

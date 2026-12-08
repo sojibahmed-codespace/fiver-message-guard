@@ -1,6 +1,6 @@
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
-import { Avatar } from "@/components/UserMenu";
+import { Avatar } from "@/components/Avatar";
 import { buttonCls, cardCls } from "@/components/admin/styles";
 import { hasPassword, requireUser } from "@/lib/auth";
 import { getSettings } from "@/lib/data";

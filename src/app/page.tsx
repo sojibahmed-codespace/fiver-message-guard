@@ -1,17 +1,13 @@
 import MessageChecker from "@/components/MessageChecker";
 import SiteHeader from "@/components/SiteHeader";
 import { isAiAvailable } from "@/lib/ai/config";
-import { getCurrentUser } from "@/lib/auth";
 import { getPublicData } from "@/lib/data";
 
-export const dynamic = "force-dynamic";
+/** Static page (ISR): the data is cached and admin edits revalidate it; this is only a safety net. */
+export const revalidate = 3600;
 
 export default async function Home() {
-  const [{ settings, policy, dictionary, templates, categories }, user, aiAvailable] = await Promise.all([
-    getPublicData(),
-    getCurrentUser(),
-    isAiAvailable(),
-  ]);
+  const [{ settings, policy, dictionary, templates, categories }, aiAvailable] = await Promise.all([getPublicData(), isAiAvailable()]);
   return (
     <>
       <SiteHeader siteName={settings.siteName} />
@@ -26,7 +22,6 @@ export default async function Home() {
           policyConfig={policy}
           siteDictionary={dictionary}
           aiAvailable={aiAvailable}
-          signedIn={!!user}
         />
         <p className="mt-10 text-xs text-neutral-500">
           Not affiliated with Fiverr. This is a helper tool and can&apos;t guarantee how Fiverr reviews a message. See Fiverr&apos;s{" "}

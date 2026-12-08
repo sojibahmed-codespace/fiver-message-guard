@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -18,10 +18,13 @@ import { usageColumns } from "@/lib/ai/usage";
 import { CATEGORY_INFO, type Category } from "@/lib/rules";
 import { VARIABLES, fillTemplate } from "@/lib/templates";
 import { firstError, refreshSite, str, type FormState } from "./action-utils";
+import { TAG } from "@/lib/cache-tags";
 
 /** Admin server actions for the AI pages (/admin/ai/...) and the template writer. */
 
-function refreshAiPages() {
+/** Re-renders the admin pages; pass TAG.ai when the "ai" settings changed (they are cached). */
+function refreshAiPages(tag?: typeof TAG.ai) {
+  if (tag) revalidateTag(tag);
   revalidatePath("/admin", "layout");
 }
 
@@ -71,7 +74,7 @@ export async function saveAiSettings(_: FormState, fd: FormData): Promise<FormSt
     .values({ key: "ai", value })
     .onConflictDoUpdate({ target: schema.settings.key, set: { value } });
   // The AI buttons on the public pages appear or disappear with "enabled".
-  refreshSite();
+  refreshSite(TAG.ai);
   return { ok: value.enabled ? "AI settings saved. AI is on." : "AI settings saved. AI is off: the AI buttons are hidden on the site." };
 }
 
@@ -91,7 +94,7 @@ export async function updateStyleGuideToDefault(): Promise<FormState> {
     .insert(schema.settings)
     .values({ key: "ai", value })
     .onConflictDoUpdate({ target: schema.settings.key, set: { value } });
-  refreshAiPages();
+  refreshAiPages(TAG.ai);
   return { ok: "Style guide updated to the new default." };
 }
 
@@ -116,7 +119,7 @@ export async function saveAiQuota(_: FormState, fd: FormData): Promise<FormState
     .insert(schema.settings)
     .values({ key: "ai", value })
     .onConflictDoUpdate({ target: schema.settings.key, set: { value } });
-  refreshAiPages();
+  refreshAiPages(TAG.ai);
   return { ok: "Free-tier limits saved." };
 }
 

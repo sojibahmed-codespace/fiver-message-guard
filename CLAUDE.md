@@ -15,7 +15,7 @@ There is no test framework. Verify changes by running the app (or a small script
 
 ## Stack
 - Next.js 15 (App Router, server actions), React 19, TypeScript, Tailwind CSS v4
-- Drizzle ORM. Production DB is Supabase Postgres through node-postgres (`pg`, transaction pooler). Do not switch back to `postgres.js`: Supabase's pooler hangs on its pipelined queries. Without `DATABASE_URL`, embedded PGlite in `./.data/` (git-ignored) is used. No migration tool: tables are created by `SCHEMA_SQL` in `src/db/schema.ts` on startup.
+- Drizzle ORM. Production DB is Supabase Postgres through node-postgres (`pg`, transaction pooler). Do not switch back to `postgres.js`: Supabase's pooler hangs on its pipelined queries. Without `DATABASE_URL`, embedded PGlite in `./.data/` (git-ignored) is used. No migration tool: tables are created by `SCHEMA_SQL` in `src/db/schema.ts` on startup, only when `SCHEMA_VERSION` (plus a hash of the SQL) differs from the one stored in `settings` (key `schemaVersion`); then it runs as one script in one round-trip. Keep the `pg` pool small (`max: 5`, serverless). Vercel runs in `icn1` (Seoul, next to the Supabase database; `vercel.json`).
 - Accounts: Google sign-in through Supabase Auth (`src/lib/supabase/`, `/auth/callback`), optional email + password. The app keeps its own session: JWT (jose) in the httpOnly cookie `fmg_session`. The `users` table has `role` `admin` | `user`; the first account becomes admin.
 - Validation with zod; passwords with bcryptjs.
 
@@ -26,12 +26,13 @@ There is no test framework. Verify changes by running the app (or a small script
 | `src/lib/analyzer.ts` | `analyzeMessage(text, customWords, config)`: finds issues and computes the risk score. Also handles custom rules from the DB (`PolicyConfig`). |
 | `src/lib/writing.ts` | Grammar rules. Spelling runs in `src/workers/spell.worker.ts` (nspell, `public/dict`). |
 | `src/lib/templates.ts` | Seed templates and categories, `{{placeholder}}` variables, `fillTemplate` |
-| `src/lib/data.ts` | Server-only DB reads (settings, templates, policy config, dictionary). `getPublicData()` serves the public pages. |
-| `src/db/schema.ts`, `src/db/index.ts` | Tables + `SCHEMA_SQL`; `getDb()` connects, creates tables and seeds |
+| `src/lib/data.ts`, `src/lib/cache-tags.ts` | Server-only DB reads (settings, templates, policy config, dictionary), cached with `unstable_cache` and tagged (`site`, `templates`, `policy`, `dictionary`; the AI settings in `ai/config.ts` use `ai`). `getPublicData()` serves the public pages. |
+| `src/db/schema.ts`, `src/db/index.ts` | Tables + `SCHEMA_SQL` + `SCHEMA_VERSION`; `getDb()` connects, runs the schema only when the version changed, and seeds an empty database |
 | `src/lib/auth.ts` | `getCurrentUser()`, `requireUser()`, `requireAdmin()`, sessions, login throttling |
-| `src/lib/session-token.ts`, `src/middleware.ts` | Session JWT; redirects signed-out visitors of `/admin` and `/account` to `/login` |
+| `src/lib/session-token.ts`, `src/middleware.ts` | Session JWT; redirects signed-out visitors of `/admin` and `/account` to `/login`. The `fmg_signed_in=1` cookie (not httpOnly) is only a UI hint for the header, set and cleared with the session; never use it for access. |
+| `src/components/SiteHeader.tsx`, `UserMenu.tsx`, `src/hooks/useMe.ts`, `src/app/api/me` | Static site header; the user menu (and the checker's "signed in") load in the browser from `GET /api/me` |
 | `src/app/auth/actions.ts`, `src/app/login/`, `src/app/account/` | Sign-in (Google / password), sign-out, account page |
-| `src/app/admin/actions.ts`, `src/app/admin/ai-actions.ts` | Admin server actions (each calls `requireAdmin()`, validates with zod, then `refreshSite()`). `ai-actions.ts` has the AI ones (settings, test connection, log review, examples, template draft); `action-utils.ts` has their shared helpers. |
+| `src/app/admin/actions.ts`, `src/app/admin/ai-actions.ts` | Admin server actions (each calls `requireAdmin()`, validates with zod, then `refreshSite(TAG.…)` with the cache tags of what it changed). `ai-actions.ts` has the AI ones (settings, test connection, log review, examples, template draft); `action-utils.ts` has their shared helpers. |
 | `src/app/admin/(panel)/users/` | Admin: promote/demote and delete users |
 | `src/app/admin/(panel)/…` | Admin pages. Shared UI lives in `src/components/admin/` (`styles.tsx` is server-safe; `ui.tsx` is `"use client"`) |
 | `src/components/MessageChecker.tsx` | The main checker UI (client), with the "Polish with AI" button and panel. Other pages hand it a message through `HANDOFF_KEY` (`src/lib/handoff.ts`). |
@@ -46,7 +47,8 @@ There is no test framework. Verify changes by running the app (or a small script
 - Keep secrets server-side. API keys are read from env vars only in server code (`import "server-only"`), never sent to the browser or committed. `.env*` is git-ignored except `.env.example`; add every new env var there with a comment.
 - Every admin mutation must call `requireAdmin()` and validate input with zod.
 - Server components must not import helpers from `"use client"` files.
-- Public pages that read the DB use `export const dynamic = "force-dynamic"`.
+- Public pages (`/`, `/templates`, `/policy`) are static/ISR (`export const revalidate = 3600`): they read only cached data and never the user or cookies (the header gets the user from `/api/me`). After a change, admin actions call `refreshSite()` with the tags they changed. Pages that need the user (account, admin, login, reply) stay dynamic.
+- **Bump `SCHEMA_VERSION` in `src/db/schema.ts` whenever `SCHEMA_SQL` changes**, so existing databases run the new SQL.
 - New DB tables: add both the Drizzle table and the matching `CREATE TABLE IF NOT EXISTS` in `SCHEMA_SQL`, **and add the table name to the `ENABLE ROW LEVEL SECURITY` list** at the end of `SCHEMA_SQL` (otherwise Supabase's public key could read it). Never drop or rename existing columns, because live data exists.
 - The checker runs fully in the browser. Anything that sends a user's message to a server or a third party (AI) must be an explicit user action and must say so in the UI.
 - UI style: clean, modern, professional. Match the existing components: neutral greys, emerald accents, rounded cards, `max-w-7xl` layout, mobile-friendly.
